@@ -1,0 +1,180 @@
+# Astra Listener
+
+**An AI musical companion for your DAW.**
+
+Astra Listener is a VST3 plug-in that listens as you play piano and occasionally offers a short written observation. It might pick out an inner voice, notice how you stretch a phrase, or catch two harmonies colliding. You can keep playing without exporting a take, loading a score or asking a question.
+
+**v0.4 · Experimental · Windows x64 · Tested with Cubase 12 · Build from source**
+
+[Get started](#get-started-in-cubase) · [Live setup](#start-a-live-session) · [Cost and privacy](#cost-and-privacy) · [Build and test](#build-and-test) · [Roadmap](docs/05-backlog.md)
+
+![Astra Listener in Mock mode with a large current observation and two earlier comments](docs/screenshots/feedback.png)
+
+*The Feedback view in offline Mock mode. The examples below came from Live sessions.*
+
+## What it sounds like to have someone listening
+
+During a piano improvisation, Astra first noticed a jump from E-flat major to A major. A little later the pianist played both triads together, a transposition of the Petrushka chord. Astra caught the difference.
+
+> Oh, now you’ve put A major and E-flat major on top of each other! What a glorious crunch.
+
+In a quieter passage, it followed the shape of a phrase.
+
+> I thought those chords were going to carry you into something quite grand, and then the whole thing just melted away. There’s such a lonely sweetness to those last few notes.
+
+Sometimes the most useful observation is about the playing itself.
+
+> There’s a lovely rhythmic freedom in that quick treble flourish. You let it spill over the bass change without disturbing the pulse underneath.
+
+These are selected moments from development sessions. Astra also gets things wrong. In one take it confidently described a shift to G minor that the pianist confirmed never happened. [Listening notes and test cases](docs/05-backlog.md#evidence-from-cubase)
+
+## How it works
+
+```mermaid
+flowchart LR
+    Piano["Piano audio"] --> Insert["Astra Listener"]
+    Insert --> Output["Unchanged audio to your mix"]
+    MIDI["Optional MIDI track"] --> Insert
+    Insert --> Clip["Overlapping audio clips + musical context"]
+    Clip -->|Mock| Local["Offline simulation"]
+    Clip -->|Live| API["OpenAI GPT-6.3 Astra"]
+    Local --> View["Feedback in the plug-in"]
+    API --> View
+```
+
+At the default settings, Astra hears the last **12 seconds** of playing every **5 seconds**. Overlap gives it a chance to hear how a phrase develops. It can also see up to three recent comments. When it chooses silence, the previous observation stays on screen.
+
+- **Audio** comes from the channel you choose. Keep your instrument, ASIO driver and monitoring setup.
+- **Optional MIDI** adds note, velocity, timing and pedal information. Turn on [Musical detail](docs/04-midi.md#musical-detail) to compare texture, register, articulation and rhythmic activity across a phrase.
+- **Feedback** keeps the latest comment prominent. [Settings](docs/screenshots/settings.png) lets you change the listening style. [Debug](docs/screenshots/debug.png) shows the evidence, timing and estimated cost for each turn.
+
+## Get started in Cubase
+
+The repository contains source code. [Build the Windows VST3](#build-and-test) first. You can try the whole interface offline without an API key.
+
+1. **Install the plug-in.** Close Cubase. Copy the entire `Astra Listener.vst3` folder, including `Contents`, from `build\Listener_artefacts\Release\VST3` to `C:\Program Files\Common Files\VST3\`. Keep one copy in the scan paths.
+2. **Find it in Cubase.** Open **Studio → VST Plug-in Manager → Rescan All**. Search VST Effects for **Astra Listener** by Piano Lab. If it’s missing, check the blocklist and [Cubase 12 toolbar reference](https://archive.steinberg.help/cubase_ai/v12/en/Cubase_AI_12_Operation_Manual_en.pdf#page=470).
+3. **Choose what Astra hears.** Add it as an insert on the piano’s audio channel after the instrument. Use Stereo Out only if you want it to hear the whole mix. Play a few notes and check the input meter.
+4. **Route MIDI if you want it.** Follow the [Cubase MIDI guide](docs/04-midi.md) and watch for the note indicator. For audio alone, untick **Use MIDI**. Missing MIDI does not prevent audio capture.
+5. **Start in Mock.** Press **Start** and play for 12 seconds. Expect a simulated comment, then another opportunity at 17 and 22 seconds. Choose **Quiet** or **Delay 13 s** in Settings to see how silence and slow responses look.
+
+To hear what Astra makes of your playing, read [Cost and privacy](#cost-and-privacy), then [launch Cubase with your API key](#start-a-live-session). Select **Live** and press **Start**. Try playing the same passage twice, bringing out a different voice the second time. See whether Astra notices without being told.
+
+### Ending a take
+
+| Control | What happens |
+| --- | --- |
+| **Finish** | Freezes capture, waits for outstanding replies and can send one final clip if there’s new audio. Live may charge for that clip. Keep the editor open until it says Stopped. |
+| **Stop** | Cancels pending work immediately and keeps existing results. Audio already transmitted cannot be recalled. Closing the editor also stops capture. |
+| **Clear** | Discards the session while stopped. Starting another session also clears the previous one. |
+
+Reopening the editor restores the default controls and keeps labelled results in memory. Reloading the project starts fresh in Stopped / Mock. To uninstall, remove the insert, close Cubase, remove the copied bundle and rescan.
+
+## Cost and privacy
+
+**Mock runs locally. Live sends audio to OpenAI and incurs API charges.** Selecting Live alone sends nothing. With MIDI enabled, requests can include a text summary of notes, velocities, pedal events and musical estimates. Recent text context adds previous observations. Only share performances you have permission to transmit.
+
+The plug-in keeps up to 200 turns in memory. It writes no audio clips to disk and saves no key, settings, audio or results in the Cubase project. Live requests set `store: false`. See [OpenAI’s API data controls](https://platform.openai.com/docs/guides/your-data) for service-side handling.
+
+At the default fixed interval, up to **12 requests per minute** can be billed, including quiet replies. One five-minute development take with MIDI produced 35 comments and 21 quiet replies, with an **estimated cost of US$1.05** for the completed requests. One cancelled request had unknown usage. Your cost depends on the settings, performance, token usage and pricing.
+
+The footer shows a running estimate. **Partial** means some usage is unknown. Check [API billing](https://platform.openai.com/settings/organization/billing/overview) for your account and [model pricing](https://developers.openai.com/api/docs/models/gpt-6.3-astra) before a long session.
+
+### Start a Live session
+
+Confirm your API project has billing and access to `gpt-6.3-astra`. Close all Cubase instances. Open PowerShell, adjust the executable path if needed and run the following block. Paste your [API key](https://platform.openai.com/api-keys) when prompted.
+
+```powershell
+$key = Read-Host "OpenAI API key" -AsSecureString
+try {
+    $env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new("", $key).Password
+    Start-Process "C:\Program Files\Steinberg\Cubase 12\Cubase12.exe"
+} finally {
+    Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
+    $key.Dispose()
+}
+```
+
+The key stays out of your command history. Cubase inherits it when launched, and the script removes it from the shell afterwards. Use a fresh PowerShell session and a trusted host and plug-ins. Other code in the Cubase process can read its environment. Exit Cubase to end its access to the inherited key.
+
+For a short paid test, set **Window** to 12 seconds and **Interval** to 60 seconds, start Live and press **Stop** after the first reply, before 72 seconds of capture. Look for HTTP 200 and usage in Debug. See the [verification report](VERIFICATION.md) for detailed checks.
+
+## Choose a listening style
+
+| Preset | Musical focus | Window / interval | MIDI |
+| --- | --- | --- | --- |
+| [Attentive Companionship 2.3](src/Protocol.h) · default | Performance, expression and significant harmonic changes | 12 s / 5 s | On |
+| [Musical Flow 2.4](docs/prompts/2.4-musical-flow.txt) | Texture, pace, rhythmic energy and contrast | 12 s / 5 s | On |
+| Musical friend | Emotional response over a longer passage | 60 s / 30 s | Off |
+| Original | One brief, specific observation | 15 s / 10 s | Off |
+
+Choose a preset while stopped. It replaces your edited prompt, timing and MIDI choice, and enables recent text context. Mode, schedule, Musical detail and previous results stay unchanged. Press Start separately.
+
+You can edit the instructions up to 8,192 characters. Longer pastes remain editable with Start disabled. Window and interval each range from 1 to 60 seconds. Both 2.3 and 2.4 mention a five-second interval in the prompt, so update that line if you change the cadence.
+
+## Limitations and roadmap
+
+**Feedback arrives after the musical event.** A note played just after a capture boundary can wait nearly a full interval before dispatch. Upload and response time come on top of that. One closing bass octave took just over nine seconds to get a comment. The audio itself still passes through unchanged.
+
+**Treat musical claims as suggestions.** A short excerpt can make a passing chord sound like a key change. MIDI helps check pitches, but it cannot tell which hand played a note. The experimental pause detector can also mistake a rest for a phrase ending.
+
+The [development backlog](docs/05-backlog.md) tracks listening tests for harmonic accuracy, pacing and response time. To compare presets, start with **Fixed interval** and **Musical detail** off. Change one setting per pass.
+
+<details>
+<summary>Experimental schedules and latency diagnostics</summary>
+
+Choose one schedule in Settings. All start with a full window. Live bills requests even when the answer is quiet. An earlier or concurrent request may increase spend.
+
+| Schedule | What happens |
+| --- | --- |
+| Fixed interval (default) | One request at a time. Skip busy deadlines and keep the original grid. |
+| Fresh after busy | After a busy skip, send the latest window on fresh audio when free. Count the next interval from there. |
+| Phrase pauses | Also allow an early window after half a second below 0.003 peak amplitude following sound, once two thirds of an interval has passed. A five-second interval can reach about 18 requests/min instead of 12. Sustain and room noise affect triggering. |
+| Two in flight | Keep the grid and permit a second request while the first is pending. Skip if both are busy. Each request only sees completed context when scheduled. Comments stay in capture order even if replies arrive out of order. |
+
+In **Debug** choose a turn from **All turns** to see the actual MIDI evidence sent for that window. Stop and inspect before clearing or restarting. The last 200 rows stay in memory. To diagnose a slow comment, compare clip end to send, upload completion, headers, first body data, first text and Feedback. Network and Feedback times are offsets from dispatch in seconds. Subtract adjacent offsets to estimate each stage. The upload offset includes connection setup. The WinHTTP milestones cannot isolate server inference from network transit. Feedback records when the editor first assigns the observation to the main text box. Switching back later can inflate it. Mock has no network timings.
+
+</details>
+
+## Build and test
+
+The tested Windows toolchain is Windows 11 x64, Visual Studio 2022 Build Tools 17.14.46 with Desktop development with C++, MSVC v143 14.44.35207 (compiler 19.44.35230), Windows SDK 10.0.26100.0 and bundled CMake 3.31.6-msvc6. Use the x64 Native Tools Command Prompt for VS 2022 in a fresh Windows checkout on a short local path. If copying from WSL, include `CMakeLists.txt`, `src`, `tests` and `docs/prompts`. CMake embeds the Musical Flow preset at configure time. Configure needs Internet access for the SHA-256-pinned JUCE 8.0.8 archive. JUCE includes the VST3 SDK. No other SDK, package manager or API key is needed.
+
+Run these commands from the repository root.
+
+```bat
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release --parallel 3
+ctest --test-dir build -C Release --output-on-failure
+```
+
+The **entire bundle** is `build\Listener_artefacts\Release\VST3\Astra Listener.vst3`. The processor test executable is `build\Release\Offline.exe`. CTest also runs BusCheck on the compiled effect. Run Offline.exe directly for individual check output. Run `build\Release\Offline.exe --benchmark` to time local encoding with no network or API key. To rerun from scratch choose a new empty build path in all three commands. No target installs the plugin. The effect ID is `ABCDEF019182FAEB506E4C6241734C31` (manufacturer PnLb, plugin AsL1).
+
+Use matched mono or stereo buses with 32-bit float processing. The offline suite covers 44.1 and 48 kHz. Linux builds support offline testing. Live uses Windows WinHTTP.
+
+[Product vision](docs/01-product-vision.md) · [Original specification](docs/02-prototype-spec.md) · [Acceptance checks](docs/03-acceptance.md) · [Build and test results](VERIFICATION.md)
+
+<details>
+<summary>Implementation notes and cost calculations</summary>
+
+The [Responses request](src/Protocol.cpp) uses inline WAV [audio input](https://developers.openai.com/api/docs/guides/audio-understanding), fixed low reasoning effort, [streamed output](https://developers.openai.com/api/docs/guides/streaming-responses) and a 512-token output cap including reasoning. There is no fallback model or transcription path.
+
+C++20 and JUCE provide the VST3 wrapper, stock controls, JSON and base64. WinHTTP uses Windows TLS and asynchronous cancellation without a separate service. Live is Windows-only. The mock replaces only the transport. Neither path opens a device or writes clips to disk.
+
+- The host supplies the float buffers. The callback reads them in place, updates peak and publishes indexed frames into a preallocated two-second SPSC FIFO. A worker maintains a rolling window. Two sleeping request workers share a bounded queue. Only the parallel experiment admits two simultaneous snapshots. The editor checks for new text every 20 ms, refreshes other status approximately every 100 ms and retains up to 200 turns. Workers never access the editor directly.
+- Session time counts supplied real-time frames including silence, independent of tempo or transport loops. Bypass pauses capture. Offline processing and re-preparation disarm it. A gap clears history. Scheduled capture requires a full refill. Finish can use the contiguous tail. Late, busy, gap and cooldown skips have separate rows. There is no backlog or retry of the same clip.
+- Rows show mode, session/turn, half-open capture bounds, result, HTTP status, returned model and JSON bytes. Encode time excludes capture. Sent is monotonic wall time since Start. First and done are relative to dispatch. End to first uses the callback timestamp of the block containing the clip end, with block-level precision. First measures arrival of the first text delta (including quiet markers), falling back to completion when only a final answer arrives. A question mark means unavailable.
+- Only successful observations enter context, at most three of up to 500 characters each. Quiet is visible but excluded. Overlap tracks the last successful window even across skips and with text context disabled. No earlier audio is attached separately.
+- WinHTTP has a 10-second connect timeout and 45-second operation deadline. Stop invalidates the generation immediately. Teardown waits for the [final WinHTTP callback](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpclosehandle) before releasing buffers. Temporary 429 responses respect Retry-After or use 30 seconds. Other transient errors wait for a future turn. Rejected requests, credentials, access or quota require a new Start after correction.
+
+### Estimates
+
+The v0.4 estimator in `Usage::estimate` assumes USD 8 for ordinary input, 0.40 for cached reads, 10 for cache writes (30 minutes) and 40 for output, each per million tokens. No extended retention is requested. Subtract identifiable read and write subsets before charging ordinary input. Absent cache counts imply no reported activity. Reasoning is included in output and audio is included in total input. Missing totals, inconsistent subsets and unsupported long context give unknown cost. The session total sums known estimates and marks gaps in coverage as partial, including failed or cancelled dispatches. Mock and Live never share a session.
+
+The separate audio-only estimate uses 20 billed tokens/s × USD 8 per million × seconds dispatched, counting overlaps and excluding skips. A 15 s clip is USD 0.0024, or USD 0.864/hour at six per minute. This sanity check assumes dispatched clips were received even if interrupted. It is never added to the usage estimate.
+
+</details>
+
+## Licence
+
+This repository does not yet specify a licence for the project code. See the [JUCE 8.0.8 licence](https://github.com/juce-framework/JUCE/blob/8.0.8/LICENSE.md) for the framework’s terms.

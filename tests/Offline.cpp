@@ -1,0 +1,719 @@
+#include "Plugin.h"
+#include <iostream>
+
+using namespace astra;
+using namespace std::chrono_literals;
+#define CHECK(test) do { if (!(test)) throw std::runtime_error("line "+std::to_string(__LINE__)+": " #test); } while(false)
+
+template<class Predicate>
+void waitFor(Predicate done) {
+    auto until=Clock::now()+10s;
+    while (!done()) {
+        CHECK(Clock::now()<until);
+        std::this_thread::sleep_for(2ms);
+    }
+}
+static int sample(int i,int ch) { return ((i*31+ch*3001)%65536)-32768; }
+struct Rig {
+    Processor p;
+    Engine& e=p.engine;
+    int rate, channels, index=0;
+    juce::MidiBuffer midi;
+    Rig(int r,int c,Transport transport=astra::send) : p(std::move(transport)),rate(r),channels(c) {
+        p.setPlayConfigDetails(c,c,r,1024);
+        p.prepareToPlay(r,1024);
+        CHECK(p.getLatencySamples()==0 && !p.supportsDoublePrecisionProcessing());
+        CHECK(p.getTotalNumInputChannels()==c);
+    }
+    void block(int n,bool bypass=false) {
+        juce::AudioBuffer<float> b(channels,n);
+        for (int c=0;c<channels;++c)
+            for (int i=0;i<n;++i) b.setSample(c,i,sample(index+i,c)/32768.f);
+        if (bypass) p.processBlockBypassed(b,midi);
+        else p.processBlock(b,midi);
+        for (int c=0;c<channels;++c)
+            for (int i=0;i<n;++i) CHECK(b.getSample(c,i)==sample(index+i,c)/32768.f);
+        index+=n;
+    }
+    void feed(int frames) {
+        int sizes[]={17,513,1024,1,191,256};
+        int k=0;
+        while (frames>0) {
+            auto n=std::min(frames,sizes[k++%6]);
+            block(n); frames-=n;
+            if (k%32==0 && e.view().fifo>0.5) drained();
+        }
+        drained();
+    }
+    void drained() { waitFor([&]{ return e.view().fifo==0; }); }
+    View done(size_t n) {
+        waitFor([&]{ auto v=e.view(); return v.rows.size()>=n && !v.pending; });
+        auto v=e.view();
+        CHECK(v.rows.size()==n);
+        return v;
+    }
+};
+
+static void passthrough() {
+    for (int rate : {44100,48000}) for (int channels : {1,2}) {
+        Rig r(rate,channels);
+        r.block(0); r.feed(rate);
+        CHECK(!r.e.view().running && r.e.view().elapsed==0);
+        Config c{1,1}; c.mock=Mock::slow;
+        CHECK(r.e.start(c).isEmpty());
+        r.block(0); r.block(97,true); r.feed(rate+91);
+        waitFor([&]{ auto v=r.e.view(); return !v.rows.empty() && v.rows.back().dispatch>=0; });
+        r.feed(rate);
+        CHECK(r.e.view().busy==1 && r.e.view().dropped==0);
+        r.e.stop();
+        CHECK(r.e.view().rows.front().result.status=="cancelled");
+        CHECK(r.e.start({}).isEmpty());
+        r.p.setNonRealtime(true); r.block(511);
+        CHECK(!r.e.view().running && r.e.view().rows.empty());
+        r.p.setNonRealtime(false); r.block(1);
+        CHECK(r.e.start({}).isEmpty());
+        r.p.prepareToPlay(rate,512);
+        CHECK(!r.e.view().running);
+    }
+}
+
+static void windows(int rate,int channels) {
+    std::vector<S> prompts;
+    int calls=0;
+    Rig r(rate,channels,[&](const Config& c,const std::string& body,const Cancel& stop,const Sink& sink) {
+        auto request=juce::JSON::parse(S::fromUTF8(body.data(),int(body.size())));
+        CHECK(request["model"].toString()==model && !bool(request["store"]) && bool(request["stream"]));
+        CHECK(request["reasoning"]["effort"].toString()=="low" && int(request["max_output_tokens"])==512);
+        auto content=request["input"][0]["content"];
+        CHECK(content.size()==2 && content[1]["type"].toString()=="input_audio");
+        prompts.push_back(content[0]["text"].toString());
+        auto url=content[1]["audio_url"].toString();
+        CHECK(url.startsWith("data:audio/wav;base64,"));
+        juce::MemoryOutputStream wav;
+        CHECK(juce::Base64::convertFromBase64(wav,url.substring(22)));
+        juce::MemoryInputStream in(wav.getData(),wav.getDataSize(),false);
+        auto bytes=rate*15*channels*2;
+        CHECK(in.readInt()==0x46464952 && in.readInt()==bytes+36 && in.readInt()==0x45564157);
+        CHECK(in.readInt()==0x20746d66 && in.readInt()==16 && in.readShort()==1);
+        CHECK(in.readShort()==channels && in.readInt()==rate && in.readInt()==rate*channels*2);
+        CHECK(in.readShort()==channels*2 && in.readShort()==16);
+        CHECK(in.readInt()==0x61746164 && in.readInt()==bytes);
+        for (int i=0;i<15*rate;++i)
+            for (int ch=0;ch<channels;++ch) CHECK(in.readShort()==sample(calls*10*rate+i,ch));
+        CHECK(in.isExhausted());
+        ++calls;
+        return astra::send(c,body,stop,sink);
+    });
+    CHECK(r.e.start({10,15}).isEmpty());
+    r.feed(rate*15-1);
+    CHECK(r.e.view().rows.empty());
+    for (int k=0;k<3;++k) {
+        r.feed(k==0?502:10*rate-(k==2?501:0));
+        auto v=r.done(k+1);
+        auto t=v.rows.back();
+        CHECK(t.start==10*k && t.end==10*k+15 && t.result.status=="complete");
+        CHECK(t.first>=0 && t.age>=t.first && t.complete>=t.first && t.bytes>0);
+        CHECK(v.dropped==0 && calls==k+1 && std::abs(v.usd-0.016*calls)<1e-8);
+        if (k) CHECK(prompts.back().contains("5.000000 s") && prompts.back().contains("Simulated observation"));
+    }
+    CHECK(r.index==rate*35);
+}
+
+static void spacing() {
+    for (int w : {5,3}) {
+        Rig r(44100,1);
+        CHECK(r.e.start({0,w}).isNotEmpty());
+        CHECK(r.e.start({5,w,false}).isEmpty());
+        r.feed(44100*w); r.done(1);
+        r.feed(44100*5);
+        auto v=r.done(2);
+        CHECK(v.rows.back().start-v.rows.front().end==5-w);
+    }
+}
+static void pressure() {
+    std::atomic<bool> release=false;
+    std::atomic<int> calls=0;
+    Rig r(48000,2,[&](auto& c,auto& body,auto& cancel,auto& sink){
+        ++calls;
+        while (!release && !cancel()) std::this_thread::sleep_for(1ms);
+        return astra::send(c,body,cancel,sink);
+    });
+    CHECK(r.e.start({10,15}).isEmpty());
+    r.feed(15*48000);
+    waitFor([&]{ return calls==1; });
+    r.feed(13*48000);
+    CHECK(r.e.view().rows.back().result.status=="skipped_busy" && calls==1);
+    release=true;
+    r.done(2);
+    r.feed(7*48000);
+    auto v=r.done(3);
+    CHECK(calls==2 && v.busy==1 && v.rows.back().start==20 && v.rows.back().end==35);
+    r.e.stop();
+    CHECK(r.e.start({1,3}).isEmpty());
+    r.block(48000*3); r.drained();
+    CHECK(r.e.view().dropped==48000 && r.e.view().fill==0 && r.e.view().missed==1);
+    r.feed(3*48000-1);
+    CHECK(r.e.view().missed==3 && calls==2);
+    r.feed(1); v=r.done(4);
+    CHECK(v.rows.back().start==3 && v.rows.back().end==6 && calls==3);
+}
+
+static void responses() {
+    auto parse=[](std::string data,Http http=Http{200}){
+        Stream s([](S){});
+        for (char byte : data) s.feed({&byte,1});
+        return s.finish(http);
+    };
+    std::string delta="data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\r\n\r\n";
+    std::string terminal=R"(data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Hi"}]}]}})";
+    auto result=parse(delta+terminal+"\n\n");
+    CHECK(result.text=="Hi" && result.success() && result.usage.estimate()<0);
+    CHECK(parse(delta).status=="interrupted");
+    CHECK(parse("data: {\"type\":\"response.incomplete\"}\n\n").status=="incomplete");
+    CHECK(parse("data: {\"type\":\"response.failed\"}\n\n").status=="request failed");
+    CHECK(parse("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n").status=="no text");
+    CHECK(parse("",{429,{},7}).cooldown==7 && parse("",{429}).cooldown==30);
+    CHECK(parse("",{429,"insufficient_quota"}).fatal && !parse("",{503}).fatal);
+    CHECK(parse("",{400}).fatal && parse("",{404}).fatal);
+    for (auto mock : {Mock::quiet,Mock::timeout,Mock::unauthorized,Mock::limited,Mock::broken}) {
+        Rig r(44100,1);
+        Config c{1,1}; c.mock=mock;
+        CHECK(r.e.start(c).isEmpty());
+        r.feed(44100);
+        auto v=r.done(1);
+        auto status=v.rows.back().result.status;
+        if (mock==Mock::quiet) CHECK(status=="quiet");
+        if (mock==Mock::timeout) CHECK(status=="timeout" && v.running);
+        if (mock==Mock::unauthorized) CHECK(!v.running && v.partial);
+        if (mock==Mock::broken) CHECK(status=="malformed");
+        if (mock==Mock::limited) {
+            r.feed(44100); CHECK(r.done(2).rows.back().result.status=="skipped_cooldown");
+        }
+    }
+    Usage u{1000,0,0,200,80};
+    CHECK(u.estimate()==0.016);
+    u.cached=100; u.written=200;
+    CHECK(std::abs(u.estimate()-0.01564)<1e-10);
+    CHECK(Usage{}.estimate()<0);
+}
+
+static void context() {
+    for (bool enabled : {true,false}) {
+        int call=0;
+        Rig r(44100,1,[&](auto&,const std::string& body,auto&,auto& sink){
+            auto json=juce::JSON::parse(S(body));
+            auto prompt=json["input"][0]["content"][0]["text"].toString();
+            CHECK(!prompt.contains("[QUIET]"));
+            CHECK(prompt.contains("Earlier observation")== (enabled && call>0));
+            if (enabled && call==5) {
+                CHECK(!prompt.contains("obs0") && prompt.contains("obs1") && prompt.contains("obs4"));
+                CHECK(!prompt.contains("EXCESS"));
+            }
+            auto value=call==2 ? std::string("[QUIET]") : "obs"+std::to_string(call)+std::string(496,'a')+"EXCESS";
+            ++call;
+            sink("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\""+value+"\"}]}]}}\n\n");
+            return Http{200};
+        });
+        CHECK(r.e.start({1,1,enabled}).isEmpty());
+        for (int i=1;i<=6;++i) {
+            r.feed(44100);
+            auto v=r.done(i);
+            CHECK(v.rows.back().result.success() && v.partial && v.usd==0);
+        }
+    }
+}
+#if JUCE_WINDOWS
+static void editorViews() {
+    int calls=0;
+    Rig r(44100,2,[&](auto&,auto&,auto&,auto& sink) {
+        const char* comments[]={"The melody comes back so tentatively, almost as if you're remembering it.",
+            "Those big chords sound almost pleading, especially the second time around.",
+            "I thought those chords were going to carry you into something quite grand, and then the whole thing just melted away. There's such a lonely sweetness to those last few notes.",
+            "[QUIET]"};
+        std::string text=comments[calls++];
+        sink("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\""+text+"\"}]}]}}\n\n");
+        return Http{200};
+    });
+    std::unique_ptr<juce::AudioProcessorEditor> editor(r.p.createEditor());
+    auto click=[&](const char* id) {
+        auto* b=dynamic_cast<juce::TextButton*>(editor->findChildWithID(id));
+        CHECK(b && b->isVisible() && b->isEnabled());
+        b->onClick();
+    };
+    auto field=[&](const char* id) {
+        auto* t=dynamic_cast<juce::TextEditor*>(editor->findChildWithID(id));
+        CHECK(t);
+        return t;
+    };
+    auto snapshot=[&](const char* name) {
+        if (!juce::SystemStats::getEnvironmentVariable("ASTRA_TEST_SNAPSHOTS",{}).isEmpty()) {
+            auto image=editor->createComponentSnapshot(editor->getLocalBounds());
+            juce::MemoryOutputStream stream;
+            CHECK(juce::PNGImageFormat().writeImageToStream(image,stream));
+            CHECK(juce::File::getCurrentWorkingDirectory().getChildFile(S(name)+".png")
+                .replaceWithData(stream.getData(),stream.getDataSize()));
+        }
+    };
+    CHECK(field("latest")->isVisible() && !field("console")->isVisible());
+    snapshot("initial");
+    auto* midi=dynamic_cast<juce::ToggleButton*>(editor->findChildWithID("midi"));
+    CHECK(midi && midi->getToggleState());
+    CHECK(field("prompt")->getText()==attentive);
+    click("settings");
+    CHECK(field("prompt")->isVisible() && !field("latest")->isVisible());
+    snapshot("settings");
+    click("start");
+    CHECK(field("latest")->isVisible());
+    CHECK(r.e.view().config.useMidi && !midi->isEnabled());
+    for (int i=1;i<=4;++i) {
+        for (int pitch : {62,66,69}) r.midi.addEvent(juce::MidiMessage::noteOn(1,pitch,juce::uint8(90)),0);
+        r.feed(44100*(i==1 ? 12 : 5));
+        r.done(i);
+    }
+    click("debug");
+    CHECK(!field("latest")->isVisible() && field("console")->isVisible());
+    CHECK(field("console")->getText().contains("[QUIET]"));
+    CHECK(field("console")->getText().contains("D major"));
+    snapshot("debug");
+    auto* inspect=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("inspect"));
+    CHECK(inspect && inspect->getNumItems()==5);
+    inspect->setSelectedId(2,juce::sendNotificationSync);
+    CHECK(field("console")->getText().contains("D4:90"));
+    CHECK(!field("console")->getText().contains("[QUIET]"));
+    click("feedback");
+    CHECK(r.e.view().running && !field("console")->isVisible());
+    CHECK(field("latest")->getText().contains("lonely sweetness"));
+    auto history=field("earlier")->getText();
+    CHECK(history.indexOf("pleading")>=0 && history.indexOf("pleading")<history.indexOf("tentatively"));
+    CHECK(!history.contains("HTTP") && !history.contains("[QUIET]"));
+    snapshot("feedback");
+    click("stop");
+    CHECK(field("latest")->getText().contains("lonely sweetness"));
+    click("clear");
+    CHECK(!field("latest")->getText().contains("lonely sweetness"));
+}
+#endif
+
+static void lifecycle() {
+    std::atomic<bool> returning=false;
+    Rig r(48000,2,[&](auto&,auto&,auto& cancel,auto& sink){
+        while (!cancel()) std::this_thread::sleep_for(1ms);
+        sink("data: {\"type\":\"response.output_text.delta\",\"delta\":\"stale\"}\n\n");
+        returning=true;
+        return Http{401};
+    });
+   #if JUCE_WINDOWS
+    std::unique_ptr<juce::AudioProcessorEditor> editor(r.p.createEditor());
+    auto click=[&](const char* id) {
+        auto* b=dynamic_cast<juce::TextButton*>(editor->findChildWithID(id));
+        CHECK(b && b->isEnabled() && b->isVisible());
+        b->onClick();
+    };
+    auto selectPreset=[&](int id) {
+        auto* box=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("preset"));
+        CHECK(box && box->isEnabled() && box->isVisible());
+        box->setSelectedId(id,juce::sendNotificationSync);
+    };
+    selectPreset(4);
+    click("settings");
+    auto* prompt=dynamic_cast<juce::TextEditor*>(editor->findChildWithID("prompt"));
+    CHECK(prompt && prompt->getText().contains("density") && prompt->getText().endsWith("[QUIET]."));
+    prompt->selectAll();
+    prompt->insertTextAtCaret(S::repeatedString("x",promptLimit)+"\nend");
+    click("settings");
+    CHECK(prompt->getText().endsWith("end") && !editor->findChildWithID("start")->isEnabled());
+    selectPreset(2);
+    CHECK(!r.e.view().running);
+    click("start");
+    auto preset=r.e.view();
+    CHECK(preset.running && !preset.config.live && preset.config.context);
+    CHECK(preset.config.window==60 && preset.config.interval==30);
+    CHECK(preset.config.prompt.contains("musically sophisticated friend"));
+    CHECK(!editor->findChildWithID("preset")->isEnabled());
+    editor.reset();
+    editor.reset(r.p.createEditor());
+    auto* box=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("preset"));
+    CHECK(box && box->getSelectedId()==1 && !r.e.view().running);
+    selectPreset(3);
+    selectPreset(1);
+    click("start");
+    auto baseline=r.e.view().config;
+    CHECK(baseline.useMidi && baseline.context && !baseline.live && baseline.prompt==attentive);
+    CHECK(baseline.window==12 && baseline.interval==5);
+    click("stop");
+    selectPreset(3);
+    click("start");
+    auto restored=r.e.view().config;
+    CHECK(restored.window==15 && restored.interval==10 && restored.prompt==instructions);
+    r.e.stop();
+    Config live; live.live=true;
+    if (juce::SystemStats::getEnvironmentVariable("OPENAI_API_KEY",{}).isEmpty())
+        CHECK(r.e.start(live).contains("OPENAI_API_KEY"));
+   #endif
+    CHECK(!r.e.view().running);
+    CHECK(r.e.start({1,1}).isEmpty());
+    r.block(96000);
+    waitFor([&]{ auto v=r.e.view(); return v.rows.size()==2 && v.rows.back().dispatch>=0; });
+    auto v=r.e.view();
+    CHECK(v.rows.front().result.status=="skipped_late" && v.rows.back().start==1);
+   #if JUCE_WINDOWS
+    editor.reset();
+    editor.reset(r.p.createEditor());
+   #else
+    r.e.stop();
+   #endif
+    CHECK(!r.e.view().running && r.e.view().partial);
+    CHECK(r.e.start({}).isEmpty());
+    waitFor([&]{ return returning.load(); });
+    r.feed(48000);
+    v=r.e.view();
+    CHECK(v.running && v.rows.empty() && !v.partial && v.elapsed==1);
+    juce::MemoryBlock bytes;
+    r.p.getStateInformation(bytes);
+    CHECK(bytes.getSize()==1);
+    r.p.setStateInformation(bytes.getData(),int(bytes.getSize()));
+    CHECK(!r.e.view().running && r.e.view().rows.empty());
+}
+
+static void repeatedChords() {
+    // Synthetic reconstruction: match the reported pitch counts, first 12
+    // chords and A-to-octave ending. Middle voicings/timing aren't in the log.
+    MidiWindow w;
+    uint64_t frame=0;
+    auto group=[&](std::initializer_list<int> notes) {
+        for (int n : notes) w.events.push_back({frame,0x91,uint8_t(n),80});
+        frame+=18000;
+    };
+    auto progression=[&](std::string sequence) {
+        for (char c : sequence) {
+            if (c=='D') group({62,66,69});
+            if (c=='G') group({67,71,74});
+            if (c=='A') group({69,73,76});
+        }
+    };
+    progression("DGAGDDGGAAGD");
+    for (int i=0;i<10;++i) progression("DG");
+    group({81});
+    progression("AAAAAAAAAGGGAAGGGGGAA");
+    group({74,86});
+    for (int i=0;i<15;++i) group({86});
+    group({88}); group({88});
+    auto report=analyseMidi(w,48000);
+    CHECK(report.attacks==179);
+    CHECK(report.evidence.contains("C#x16 Dx54 Ex18 F#x14 Gx23 Ax31 Bx23"));
+    CHECK(report.summary.contains("Key estimate: D major"));
+    for (int shift=1;shift<12;++shift) {
+        for (auto& e : w.events) ++e.key;
+        auto tonic=pitchName(62+shift).dropLastCharacters(1);
+        CHECK(analyseMidi(w,48000).summary.contains("Key estimate: "+tonic+" major"));
+    }
+    // Actual G major includes C natural and a D-to-G resolution.
+    w.events.clear(); frame=0;
+    progression("G"); group({60,64,67}); progression("DG");
+    CHECK(analyseMidi(w,48000).summary.contains("Key estimate: G major"));
+}
+
+static void musicalEvidence() {
+    MidiWindow notes;
+    auto add=[&](uint64_t t,std::initializer_list<int> pitches) {
+        for (int pitch : pitches) notes.events.push_back({t,0x90,uint8_t(pitch),80});
+    };
+    add(0,{62,66,69});
+    auto d=analyseMidi(notes,48000);
+    CHECK(d.attacks==3 && d.evidence.contains("D major") && d.summary.contains("uncertain"));
+    add(12000,{55,59,62}); add(24000,{57,61,64}); add(36000,{62,66,69});
+    d=analyseMidi(notes,48000);
+    CHECK(d.summary.contains("Key estimate: D major") && !d.evidence.contains("F minor"));
+    CHECK(d.evidence.contains("F#4:80") && d.evidence.contains("C#4:80"));
+    notes.events.clear();
+    for (int pitch : {50,57,62,66,67,71,74,76,73,69,62}) add(notes.events.size()*6000,{pitch});
+    CHECK(analyseMidi(notes,48000).summary.contains("Key estimate: D major"));
+    notes.events.clear();
+    add(0,{53,56,60}); add(12000,{58,61,65}); add(24000,{60,64,67}); add(36000,{53,56,60});
+    CHECK(analyseMidi(notes,48000).summary.contains("Key estimate: F minor"));
+    notes.events.clear();
+    for (int i=0;i<20;++i) {
+        if (i%3==0) add(i*4800,{48});
+        if (i%2==0) add(i*4800,{72});
+    }
+    auto pulse=analyseMidi(notes,48000);
+    CHECK(pulse.summary.contains("uncertain"));
+    CHECK(pulse.evidence.contains("possible 3:2") && pulse.evidence.contains("below C4 300ms"));
+    MidiHistory h;
+    for (int i=0;i<150;++i) h.append({uint64_t(i),0x90,60,60});
+    auto bounded=analyseMidi(h.snapshot(0),44100);
+    CHECK(bounded.attacks==150 && bounded.evidence.contains("Last 96 events only"));
+    for (int i=150;i<33000;++i) h.append({uint64_t(i),0x90,60,60});
+    CHECK(analyseMidi(h.snapshot(0),44100).evidence.isEmpty());
+}
+
+static void midiWindows() {
+    using M=juce::MidiMessage;
+    std::vector<S> prompts, instructionsSent;
+    Rig r(48000,2,[&](const Config& c,const std::string& body,const Cancel& cancel,const Sink& sink){
+        auto json=juce::JSON::parse(S(body));
+        prompts.push_back(json["input"][0]["content"][0]["text"].toString());
+        instructionsSent.push_back(json["instructions"].toString());
+        return astra::send(c,body,cancel,sink);
+    });
+    CHECK(r.p.acceptsMidi() && !r.p.producesMidi());
+    auto note=[&](int n,int frame){ r.midi.addEvent(M::noteOn(1,n,juce::uint8(92)),frame); };
+    auto pedal=[&](int value,int frame){ r.midi.addEvent(M::controllerEvent(1,64,value),frame); };
+    note(80,0); r.block(16);
+    CHECK(r.e.view().lastPitch==80 && r.midi.isEmpty());
+    Config c{1,2}; c.useMidi=true;
+    CHECK(r.e.start(c).isEmpty());
+    note(62,0); note(66,0); note(69,0); pedal(100,48);
+    r.midi.addEvent(M::noteOff(1,62),96);
+    r.midi.addEvent(M::noteOn(1,66,juce::uint8(0)),144);
+    r.midi.addEvent(M::controllerEvent(1,1,32),200);
+    r.block(512); r.feed(48000-512);
+    note(71,0); r.block(256); r.feed(48000-304);
+    note(73,0); note(76,48); pedal(0,96); r.block(128);
+    auto a=r.done(1);
+    CHECK(a.midiAttacks==6 && !a.midiOverflow);
+    CHECK(a.rows[0].midiSummary.contains("5 attacks"));
+    CHECK(prompts[0].contains("0/D4:92") && prompts[0].contains("1/CC64=100"));
+    CHECK(prompts[0].contains("2/-D4") && prompts[0].contains("3/-F#4"));
+    CHECK(prompts[0].contains("1999/C#5:92") && !prompts[0].contains("E5:92"));
+    CHECK(!prompts[0].contains("CC1=") && !prompts[0].contains("Ab5:92"));
+    CHECK(instructionsSent[0].contains("Never infer a key"));
+    r.feed(48000-80); auto b=r.done(2);
+    CHECK(b.rows.back().midiSummary.contains("3 attacks"));
+    CHECK(prompts[1].contains("sustained D4:92") && prompts[1].contains("sustained F#4:92"));
+    CHECK(prompts[1].contains("0/B4:92") && prompts[1].contains("1000/E5:92"));
+    CHECK(prompts[1].contains("1001/CC64=0") && !prompts[1].contains("0/D4:92"));
+    r.feed(48000); r.done(3);
+    CHECK(prompts[2].contains("sustained D4") && prompts[2].contains("0/E5:92"));
+    CHECK(prompts[2].contains("1/CC64=0"));
+    r.feed(48000); r.done(4);
+    CHECK(!prompts[3].contains("sustained D4") && prompts[3].contains("E5:92"));
+    note(99,0); r.block(64,true);
+    r.feed(48000); r.done(5);
+    CHECK(!prompts[4].contains("Eb7:92"));
+    r.feed(48000); r.done(6);
+    r.feed(48000); r.done(7);
+    CHECK(!prompts[6].contains("E5:92"));
+    r.e.stop();
+    CHECK(r.e.start(c).isEmpty());
+    r.feed(96000); auto silent=r.done(1);
+    CHECK(silent.lastMidiEvidence.isEmpty() && silent.rows[0].midiSummary.contains("audio only"));
+    CHECK(instructionsSent.back().contains("No reliable MIDI"));
+    r.e.stop();
+    CHECK(r.e.start({1,1,true,false,instructions,Mock::success,false}).isEmpty());
+    note(76,0); r.feed(48000); auto off=r.done(1);
+    CHECK(off.midiAttacks==0 && !prompts.back().contains("MIDI") && instructionsSent.back()==instructions);
+    r.e.stop();
+    CHECK(r.e.start(c).isEmpty());
+    for (int i=0;i<8200;++i) note(60,0);
+    r.block(16); r.feed(96000-16);
+    auto overflow=r.done(1);
+    CHECK(overflow.midiOverflow && overflow.lastMidiEvidence.isEmpty() && overflow.dropped==0);
+}
+
+static void encodingEdges() {
+    Config config;
+    config.useMidi=false;
+    config.prompt="Quoting \"data:audio/wav;base64,\"\n"+S::charToString(0x266f);
+    Clip clip{config,48000,1,0,12,0,{{0,1,config.prompt}},{}};
+    clip.samples={-1.2f,-1.f,-0.5f/32768,0.5f/32768,1.f,2.f,
+                  std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()};
+    for (int i=0;i<3;++i) {
+        auto json=juce::JSON::parse(S(encode(clip)));
+        CHECK(json["instructions"].toString()==config.prompt);
+        auto content=json["input"][0]["content"];
+        CHECK(content[0]["text"].toString().contains(config.prompt));
+        auto url=content[1]["audio_url"].toString();
+        CHECK(url.startsWith("data:audio/wav;base64,"));
+        juce::MemoryOutputStream wav;
+        CHECK(juce::Base64::convertFromBase64(wav,url.substring(22)));
+        CHECK(wav.getDataSize()==44+2*clip.samples.size());
+        juce::MemoryInputStream in(wav.getData(),wav.getDataSize(),false);
+        in.setPosition(44);
+        for (int expected : {-32768,-32768,-1,1,32767,32767,0,0}) CHECK(in.readShort()==expected);
+        clip.samples.push_back(0);
+    }
+}
+
+static void benchmark() {
+    // No device, host, key or network. Same interleaved input for each run.
+    Config config;
+    Clip clip{config,44100,2,5,17,7,{{0,12,"A gentle lift."}},{}};
+    for (int i=0;i<clip.rate*config.window;++i)
+        for (int ch=0;ch<2;++ch) clip.samples.push_back(sample(i,ch)/32768.f);
+    MidiWindow midi;
+    for (unsigned i=0;i<96;++i) midi.events.push_back({i*5512,0x90,uint8_t(60+i%12),80});
+    clip.midiEvidence=analyseMidi(midi,clip.rate).evidence;
+    auto reference=encode(clip);
+    std::vector<double> times;
+    for (int i=0;i<11;++i) {
+        auto begin=Clock::now();
+        auto body=encode(clip);
+        times.push_back(1000*seconds(begin,Clock::now()));
+        CHECK(body==reference);
+    }
+    std::sort(times.begin(),times.end());
+    std::cout<<"12 s stereo 44100 Hz, "<<reference.size()<<" bytes, hash "
+             <<S(reference).hashCode64()
+             <<", median of 11 encodes "<<times[5]<<" ms\n";
+}
+
+static void endingAndPrompts() {
+    S captured;
+    Rig r(8000,1,[&](auto& c,auto& body,auto& cancel,auto& sink){
+        captured=S(body);
+        auto h=astra::send(c,body,cancel,sink);
+        h.times.uploaded=Clock::now();
+        return h;
+    });
+    Config c;
+    c.prompt=S::repeatedString("x",promptLimit-8)+"\n[QUIET]";
+    CHECK(c.prompt.length()==promptLimit);
+    c.prompt+="!";
+    CHECK(r.e.start(c).isNotEmpty());
+    c.prompt=c.prompt.dropLastCharacters(1);
+    CHECK(r.e.start(c).isEmpty());
+    r.feed(4000);
+    r.e.finish(); r.e.finish();
+    waitFor([&]{ return !r.e.view().running; });
+    auto v=r.done(1);
+    auto& t=v.rows.front();
+    CHECK(t.ending && t.start==0 && t.end==0.5 && t.network.uploaded>=t.dispatched);
+    auto json=juce::JSON::parse(captured);
+    CHECK(json["instructions"].toString().startsWith(c.prompt));
+    CHECK(json["input"][0]["content"][0]["text"].toString().contains("player has finished"));
+    CHECK(r.e.start({1,1}).isEmpty());
+    r.feed(8000); r.done(1);
+    r.e.finish();
+    waitFor([&]{ return !r.e.view().running; });
+    CHECK(!r.done(1).rows[0].ending);
+    CHECK(r.e.start({1,1}).isEmpty());
+    r.e.finish();
+    waitFor([&]{ return !r.e.view().running; });
+    CHECK(r.e.view().rows.empty());
+    Rig slow(8000,1);
+    c.mock=Mock::slow;
+    CHECK(slow.e.start(c).isEmpty());
+    slow.feed(8000);
+    slow.e.finish();
+    waitFor([&]{return slow.e.view().pending;});
+    slow.e.stop();
+    CHECK(!slow.e.view().running && slow.e.view().rows.back().result.status=="cancelled");
+}
+
+static void timingModes() {
+    for (auto mode : {Schedule::fixed,Schedule::fresh,Schedule::parallel}) {
+        std::atomic<int> calls=0;
+        std::atomic<bool> release=false;
+        Rig r(8000,1,[&](auto& c,auto& body,auto& cancel,auto& sink){
+            int index=++calls;
+            if (index==1) while (!release && !cancel()) std::this_thread::sleep_for(1ms);
+            if (index==3 && mode==Schedule::parallel) {
+                auto prompt=juce::JSON::parse(S(body))["input"][0]["content"][0]["text"].toString();
+                CHECK(prompt.indexOf("[0.000000")>=0 && prompt.indexOf("[0.000000")<prompt.indexOf("[1.000000"));
+            }
+            return astra::send(c,body,cancel,sink);
+        });
+        Config c{1,1}; c.schedule=mode;
+        CHECK(r.e.start(c).isEmpty());
+        r.feed(8000); waitFor([&]{return calls==1;});
+        r.feed(8000);
+        if (mode==Schedule::parallel) {
+            waitFor([&]{return r.e.view().rows.back().result.success();});
+            CHECK(r.e.view().pending && calls==2);
+        } else CHECK(r.e.view().busy==1);
+        if (mode==Schedule::fixed) {
+            r.e.finish();
+            CHECK(r.e.view().finishing);
+        }
+        release=true;
+        if (mode==Schedule::fixed) {
+            waitFor([&]{return !r.e.view().running;});
+            CHECK(r.done(3).rows.back().ending && calls==2);
+        } else {
+            r.done(2);
+            r.feed(mode==Schedule::fresh ? 800 : 8000);
+            auto v=r.done(3);
+            CHECK(v.rows.back().result.success());
+            CHECK(v.rows.back().end==(mode==Schedule::fresh ? 2.1 : 3.0));
+            CHECK(calls==(mode==Schedule::fresh ? 2 : 3));
+        }
+    }
+    Rig r(8000,1);
+    Config c{3,1}; c.schedule=Schedule::phrase;
+    CHECK(r.e.start(c).isEmpty());
+    r.feed(8000); r.done(1);
+    r.feed(12000);
+    std::vector<float> silence(4000);
+    const float* input=silence.data();
+    r.e.process(&input,4000,false,false);
+    CHECK(r.done(2).rows.back().end==3);
+    r.e.process(&input,4000,false,false); r.drained();
+    CHECK(r.e.view().rows.size()==2);
+}
+
+static void performance() {
+    MidiWindow w;
+    for (int n : {57,61,64,67,70,75,79}) w.events.push_back({0,0x90,uint8_t(n),90});
+    CHECK(analyseMidi(w,1000).evidence.contains("A major below Eb major"));
+    for (auto& e:w.events) if (e.key>=67) e.frame=250;
+    CHECK(!analyseMidi(w,1000).evidence.contains("simultaneous"));
+    w={};
+    for (unsigned i=0;i<6000;i+=250) {
+        if (i%500==0) w.events.push_back({i,0x90,48,90});
+        if (i>=3000) w.events.push_back({i,0x90,72,90});
+    }
+    auto text=describeTexture(w,1000,6000);
+    CHECK(text.contains("2.0 attacks/s") && text.contains("6.0 attacks/s"));
+    CHECK(text.indexOf("bass pulse 500ms")!=text.lastIndexOf("bass pulse 500ms"));
+    TonalMemory m;
+    auto span=[&](unsigned first,int n) {
+        unsigned t=first;
+        for (auto offset:{0,5,7,0}) {
+            for (auto i:{0,4,7}) m.add({t,0x90,uint8_t(n+offset+i),80},1000);
+            t+=1200;
+        }
+        return m.describe(first+6000,1000);
+    };
+    CHECK(span(0,60).isEmpty() && m.describe(7000,1000).isEmpty());
+    CHECK(span(6000,60).contains("C major"));
+    CHECK(span(12000,56).contains("C major"));
+    CHECK(span(18000,58).contains("C major"));
+    CHECK(span(24000,58).contains("Bb major"));
+    CHECK(m.describe(30000,1000).contains("Bb Eb"));
+    CHECK(m.describe(72000,1000).isEmpty());
+    w.events={{0,0xb0,64,127},{100,0x90,60,70},{200,0x80,60,0},{300,0x90,64,60},
+              {400,0x80,64,0},{750,0xb0,64,0}};
+    text=describeTexture(w,1000,1000);
+    CHECK(text.contains("incl pedal 2") && text.contains("key hold 100ms"));
+    Rig r(8000,1);
+    Config c{1,1}; c.analysis=true;
+    CHECK(r.e.start(c).isEmpty());
+    r.midi.addEvent(juce::MidiMessage::noteOn(1,60,juce::uint8(90)),0);
+    r.feed(8000); r.done(1);
+    r.feed(8000);
+    auto history=r.done(2);
+    CHECK(history.rows.front().evidence.contains("First half then second"));
+    CHECK(history.rows.front().evidence!=history.rows.back().evidence);
+    r.e.stop(); r.e.clear();
+    CHECK(r.e.view().rows.empty());
+}
+
+int main(int argc,char** argv) {
+    try {
+        if (argc==2 && S(argv[1])=="--benchmark") { benchmark(); return 0; }
+        juce::ScopedJuceInitialiser_GUI init;
+       #if JUCE_WINDOWS
+        editorViews();
+       #endif
+        endingAndPrompts(); timingModes(); performance();
+        encodingEdges();
+        repeatedChords(); musicalEvidence(); midiWindows(); std::cout<<"MIDI pass\n";
+        lifecycle();
+        passthrough(); std::cout<<"A2 pass\n";
+        windows(44100,1); windows(48000,2); std::cout<<"A3 pass\n";
+        spacing(); std::cout<<"A4 pass\n";
+        pressure(); std::cout<<"A5 pass\n";
+        responses(); context(); std::cout<<"A6/A7 pass\n";
+    } catch (const std::exception& e) { std::cerr<<e.what()<<std::endl; return 1; }
+}

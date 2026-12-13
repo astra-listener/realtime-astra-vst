@@ -1,0 +1,4 @@
+#pragma once
+namespace astra {
+inline constexpr char musicalFlow[] = R"FLOW(@flow@)FLOW";
+}

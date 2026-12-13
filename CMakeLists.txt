@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.24)
+project(AstraListener VERSION 0.4.0 LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Configure with -A x64")
+endif()
+include(FetchContent)
+FetchContent_Declare(JUCE
+    URL https://codeload.github.com/juce-framework/JUCE/tar.gz/refs/tags/8.0.8
+    URL_HASH SHA256=08abd711eb0345972974d589648f5c8829cb478bc513ddb34836664b0b36d152)
+FetchContent_MakeAvailable(JUCE)
+
+juce_add_plugin(Listener COMPANY_NAME "Piano Lab" BUNDLE_ID "lab.piano.astralistener"
+    PLUGIN_MANUFACTURER_CODE PnLb PLUGIN_CODE AsL1 PRODUCT_NAME "Astra Listener"
+    NEEDS_MIDI_INPUT TRUE FORMATS VST3 COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(Listener PRIVATE src/Midi.cpp src/Plugin.cpp src/Engine.cpp src/Protocol.cpp src/Transport.cpp)
+target_compile_definitions(Listener PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_ALSA=0 JUCE_JACK=0)
+target_link_libraries(Listener PRIVATE juce::juce_audio_processors)
+if(WIN32)
+    target_link_libraries(Listener PRIVATE winhttp)
+endif()
+enable_testing()
+add_executable(Offline tests/Offline.cpp)
+target_include_directories(Offline PRIVATE src $<TARGET_PROPERTY:Listener,INCLUDE_DIRECTORIES>)
+target_compile_definitions(Offline PRIVATE $<TARGET_PROPERTY:Listener,COMPILE_DEFINITIONS>)
+target_link_libraries(Offline PRIVATE Listener)
+add_test(NAME Offline COMMAND Offline)
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(BusCheck tests/Bus.cpp)
+    target_include_directories(BusCheck PRIVATE "${juce_SOURCE_DIR}/modules/juce_audio_processors/format_types/VST3_SDK")
+    target_link_libraries(BusCheck PRIVATE ${CMAKE_DL_LIBS})
+    add_dependencies(BusCheck Listener_VST3)
+    add_test(NAME VST3Bus COMMAND BusCheck "$<TARGET_FILE:Listener_VST3>")
+endif()
+
+set(flow_file "${CMAKE_CURRENT_SOURCE_DIR}/docs/prompts/2.4-musical-flow.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${flow_file}")
+file(READ "${flow_file}" flow)
+string(STRIP "${flow}" flow)
+configure_file(src/Flow.h.in generated/Flow.h @ONLY)
+target_include_directories(Listener PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
