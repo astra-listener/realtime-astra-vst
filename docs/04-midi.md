@@ -12,7 +12,7 @@
 
 ## Live comparison · optional and billable
 
-Only proceed with permission to transmit the audio and performance details. Use the [credential instructions](../README.md#start-a-live-session). Opening the editor restores Attentive Companionship with Use MIDI on. Disable it manually for the audio-only comparison. Live Start sends audio and a bounded text description of available MIDI to OpenAI. MIDI adds input tokens. Absence of MIDI does **not** block audio requests. Stop if you want to avoid these charges.
+Only proceed with permission to transmit the audio and performance details. Use the [credential instructions](../README.md#start-a-live-session). New inserts default to Attentive Companionship with Use MIDI on. Saved projects restore the insert’s own settings. Disable it manually for the audio-only comparison. Live Start sends audio and a bounded text description of available MIDI to OpenAI. MIDI adds input tokens. Absence of MIDI does **not** block audio requests. Stop if you want to avoid these charges.
 
 Use the same original MIDI part each time. Set W to 15 s, N to 60 s, disable recent text and use the same instructions on both runs. For example:
 

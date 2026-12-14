@@ -317,8 +317,102 @@ static void editorViews() {
     CHECK(field("latest")->getText().contains("lonely sweetness"));
     click("clear");
     CHECK(!field("latest")->getText().contains("lonely sweetness"));
+    // Save the last keystroke before any timer or posted text notifications.
+    auto combo=[&](const char* id) { return dynamic_cast<juce::ComboBox*>(editor->findChildWithID(id)); };
+    auto slider=[&](const char* id) { return dynamic_cast<juce::Slider*>(editor->findChildWithID(id)); };
+    auto toggle=[&](const char* id) { return dynamic_cast<juce::ToggleButton*>(editor->findChildWithID(id)); };
+    click("settings");
+    slider("interval")->setValue(9,juce::sendNotificationSync);
+    slider("window")->setValue(24,juce::sendNotificationSync);
+    toggle("context")->setToggleState(false,juce::sendNotificationSync);
+    toggle("analysis")->setToggleState(true,juce::sendNotificationSync);
+    combo("scenario")->setSelectedId(3,juce::sendNotificationSync);
+    combo("scheduling")->setSelectedId(2,juce::sendNotificationSync);
+    combo("mode")->setSelectedId(2,juce::sendNotificationSync);
+    const auto edited=S::fromUTF8("Custom\nB\xe2\x99\xad & C#");
+    field("prompt")->selectAll();
+    field("prompt")->insertTextAtCaret(edited);
+    juce::MemoryBlock saved;
+    r.p.getStateInformation(saved);
+    editor.reset();
+    juce::MemoryBlock closed;
+    r.p.getStateInformation(closed);
+    CHECK(closed==saved);
+    Processor restored;
+    restored.setStateInformation(saved.getData(),int(saved.getSize()));
+    editor.reset(restored.createEditor());
+    click("settings");
+    CHECK(field("prompt")->getText()==edited && combo("preset")->getSelectedId()==0);
+    CHECK(slider("interval")->getValue()==9 && slider("window")->getValue()==24);
+    CHECK(combo("mode")->getSelectedId()==2 && combo("scenario")->getSelectedId()==3);
+    CHECK(combo("scheduling")->getSelectedId()==2 && !toggle("context")->getToggleState());
+    CHECK(toggle("midi")->getToggleState() && toggle("memory")->getToggleState()
+          && toggle("analysis")->getToggleState() && !restored.engine.view().running);
+    char legacy=1;
+    restored.setStateInformation(&legacy,1);
+    click("settings");
+    CHECK(combo("mode")->getSelectedId()==1 && combo("preset")->getSelectedId()==1);
+    CHECK(field("prompt")->getText()==attentive && !toggle("memory")->getToggleState());
+    restored.setStateInformation(saved.getData(),int(saved.getSize()));
+    click("settings");
+    CHECK(field("prompt")->getText()==edited && !restored.engine.view().running);
+    editor.reset();
 }
 #endif
+
+static void projectState() {
+    Processor p,other;
+    Processor::Settings defaults,custom;
+    unsigned revision;
+    CHECK(p.readSettings(revision)==defaults);
+    custom.preset=0;
+    auto& c=custom.config;
+    c.interval=60;
+    c.window=1;
+    c.live=true;
+    c.schedule=Schedule::parallel;
+    c.mock=Mock::broken;
+    c.context=false;
+    c.useMidi=false;
+    c.analysis=c.sessionMemory=true;
+    c.prompt=S::fromUTF8("B\xe2\x99\xad\n& <quiet> \"phrase\" ")+S::repeatedString("x",promptLimit);
+    p.editSettings(custom,revision);
+    juce::MemoryBlock bytes;
+    p.getStateInformation(bytes);
+    CHECK(bytes.getSize()==14+c.prompt.getNumBytesAsUTF8());
+    CHECK(other.readSettings(revision)==defaults);
+    const auto stale=revision;
+    auto restore=[&](const juce::MemoryBlock& data) {
+        other.setStateInformation(data.getData(),int(data.getSize()));
+        CHECK(!other.engine.view().running && other.engine.view().rows.empty());
+        return other.readSettings(revision);
+    };
+    CHECK(restore(bytes)==custom);
+    auto invalidText=bytes;
+    static_cast<char*>(invalidText.getData())[14]=char(0xff);
+    CHECK(restore(invalidText)==defaults);
+    CHECK(restore(bytes)==custom);
+    other.editSettings(defaults,stale);
+    CHECK(other.readSettings(revision)==custom);
+    juce::MemoryBlock again;
+    other.getStateInformation(again);
+    CHECK(again==bytes);
+    char old=1;
+    CHECK(restore(juce::MemoryBlock(&old,1))==defaults);
+    CHECK(restore({})==defaults);
+    for (size_t index : {0,4,5,6,7,8,9,10}) {
+        auto broken=bytes;
+        static_cast<char*>(broken.getData())[index]=char(0xff);
+        CHECK(restore(broken)==defaults);
+    }
+    bytes.setSize(bytes.getSize()-1);
+    CHECK(restore(bytes)==defaults);
+    c.prompt.clear();
+    p.readSettings(revision);
+    p.editSettings(custom,revision);
+    p.getStateInformation(bytes);
+    CHECK(bytes.getSize()==14 && restore(bytes)==custom);
+}
 
 static void lifecycle() {
     std::atomic<bool> returning=false;
@@ -359,7 +453,7 @@ static void lifecycle() {
     editor.reset();
     editor.reset(r.p.createEditor());
     auto* box=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("preset"));
-    CHECK(box && box->getSelectedId()==1 && !r.e.view().running);
+    CHECK(box && box->getSelectedId()==2 && !r.e.view().running);
     selectPreset(3);
     selectPreset(1);
     click("start");
@@ -396,7 +490,7 @@ static void lifecycle() {
     CHECK(v.running && v.rows.empty() && !v.partial && v.elapsed==1);
     juce::MemoryBlock bytes;
     r.p.getStateInformation(bytes);
-    CHECK(bytes.getSize()==1);
+    CHECK(bytes.getSize()>1 && r.e.view().running);
     r.p.setStateInformation(bytes.getData(),int(bytes.getSize()));
     CHECK(!r.e.view().running && r.e.view().rows.empty());
 }
@@ -658,7 +752,10 @@ static void timingModes() {
             CHECK(r.done(3).rows.back().ending && calls==2);
         } else {
             r.done(2);
-            r.feed(mode==Schedule::fresh ? 800 : 8000);
+            // A fresh request can use the first callback after release. Publish
+            // all 800 frames together so the expected boundary is deterministic.
+            if (mode==Schedule::fresh) { r.block(800); r.drained(); }
+            else r.feed(8000);
             auto v=r.done(3);
             CHECK(v.rows.back().result.success());
             CHECK(v.rows.back().end==(mode==Schedule::fresh ? 2.1 : 3.0));
@@ -831,7 +928,7 @@ int main(int argc,char** argv) {
         endingAndPrompts(); timingModes(); performance();
         encodingEdges();
         repeatedChords(); musicalEvidence(); midiWindows(); std::cout<<"MIDI pass\n";
-        lifecycle();
+        projectState(); lifecycle();
         passthrough(); std::cout<<"A2 pass\n";
         windows(44100,1); windows(48000,2); std::cout<<"A3 pass\n";
         spacing(); std::cout<<"A4 pass\n";

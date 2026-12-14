@@ -10,7 +10,14 @@ public:
                                           .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
           engine(std::move(transport)) {}
     Engine engine;
-    std::atomic<unsigned> resets{0};
+    struct Settings {
+        Config config;
+        int preset=1;
+        bool operator==(const Settings&) const = default;
+    };
+    Settings readSettings(unsigned& revision) const;
+    void editSettings(const Settings&,unsigned revision);
+    unsigned settingsRevision() const { return revision.load(); }
     const S getName() const override { return "Astra Listener"; }
     bool isBusesLayoutSupported(const BusesLayout& l) const override {
         auto in=l.getMainInputChannelSet();
@@ -41,7 +48,11 @@ public:
     void setCurrentProgram(int) override {}
     const S getProgramName(int) override { return {}; }
     void changeProgramName(int,const S&) override {}
-    void getStateInformation(juce::MemoryBlock& data) override { data.setSize(1); data.fillWith(1); }
-    void setStateInformation(const void*,int) override { engine.stop(); engine.clear(); ++resets; }
+    void getStateInformation(juce::MemoryBlock&) override;
+    void setStateInformation(const void*,int) override;
+private:
+    mutable std::mutex settingsMutex;
+    Settings settings;
+    std::atomic<unsigned> revision{0};
 };
 }

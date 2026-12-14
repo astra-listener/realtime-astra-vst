@@ -4,7 +4,7 @@
 
 Astra Listener is a VST3 plug-in that listens as you play piano and occasionally offers a short written observation. It might pick out an inner voice, notice how you stretch a phrase, or catch two harmonies colliding. You can keep playing without exporting a take, loading a score or asking a question.
 
-**v0.5 · Experimental · Windows x64 · Cubase 12 listening tests pending · Build from source**
+**v0.5.1 · Experimental · Windows x64 · Cubase 12 listening tests pending · Build from source**
 
 [Get started](#get-started-in-cubase) · [Live setup](#start-a-live-session) · [Cost and privacy](#cost-and-privacy) · [Build and test](#build-and-test) · [Roadmap](docs/05-backlog.md)
 
@@ -69,13 +69,19 @@ To hear what Astra makes of your playing, read [Cost and privacy](#cost-and-priv
 | **Stop** | Cancels pending work immediately and keeps existing results. Audio already transmitted cannot be recalled. Closing the editor also stops capture. |
 | **Clear** | Discards the session while stopped. Starting another session also clears the previous one. |
 
-Reopening the editor restores the default controls and keeps labelled results in memory. Reloading the project starts fresh in Stopped / Mock. To uninstall, remove the insert, close Cubase, remove the copied bundle and rescan.
+### Saving a Cubase project
+
+Each insert remembers its own preset, full instructions, interval, window, scheduling, Mock or Live selection, Mock response and all four checkboxes. **Save the project as usual.** You can close and reopen the editor without losing changes. You don't need to press Start to save them.
+
+Reopening a project always leaves capture stopped, even if Live was selected. Press Start explicitly to begin a new take. Projects saved before v0.5.1 have no stored settings. Set them once and save again.
+
+To uninstall, remove the insert, close Cubase, remove the copied bundle and rescan.
 
 ## Cost and privacy
 
 **Mock runs locally. Live sends audio to OpenAI and incurs API charges.** Selecting Live alone sends nothing. With MIDI enabled, requests can include a text summary of notes, velocities, pedal events and musical estimates. Session memory can add clues from earlier in the same take, increasing input tokens without sending extra audio. Recent text context adds previous observations. Only share performances you have permission to transmit.
 
-The plug-in keeps up to 200 turns in memory. It writes no audio clips to disk and saves no key, settings, audio or results in the Cubase project. Live requests set `store: false`. See [OpenAI’s API data controls](https://platform.openai.com/docs/guides/your-data) for service-side handling.
+The plug-in keeps up to 200 turns in memory. The plug-in saves your prompt as plain text in the project. Check it before sharing a project or preset. Astra excludes the API key, recorded audio, MIDI evidence, session memory contents, replies and costs from its saved settings. Live requests set `store: false`. See [OpenAI’s API data controls](https://platform.openai.com/docs/guides/your-data) for service-side handling.
 
 At the default fixed interval, up to **12 requests per minute** can be billed, including quiet replies. One five-minute development take with MIDI produced 35 comments and 21 quiet replies, with an **estimated cost of US$1.05** for the completed requests. One cancelled request had unknown usage. Your cost depends on the settings, performance, token usage and pricing.
 

@@ -1,3 +1,22 @@
+# v0.5.1 verification · 14 December 2026
+
+Windows x64 Release and Linux each passed Offline and VST3Bus five consecutive times. The Windows bundle matched the workspace copy, with unchanged effect ID `ABCDEF019182FAEB506E4C6241734C31` and DLL SHA-256 `ac4cfc62cc77aecdfbae8b941184ba416d50d3f9a12bd17ba55a0f2974f43909`. No Live requests were made.
+
+## Project settings
+
+Each insert saves its own settings as versioned VST3 state, including the prompt and selected mode. Saving does not interrupt playback or disarm a running session. Loading always stops capture and clears the take. The mode may be Live on reload, which updates the original v0.1 Mock-only reload behaviour. Older releases saved a placeholder byte, so these projects initially use defaults.
+
+- The processor tests cover separate instances, an empty prompt, a long Unicode prompt, disabled MIDI options, stale edits and invalid or old data. The Windows editor tests cover closing and reopening, saving immediately after typing, custom controls, a fresh editor and loading into an open editor.
+- BusCheck loads the built VST3, edits the prompt in the host state stream, loads that stream through the exported component and compares the saved bytes.
+- A timing check for Fresh after busy previously split 800 frames across callbacks. A worker could see an earlier boundary, so the test now submits one 800-frame callback. Scheduling behaviour is unchanged.
+
+## Manual check in Cubase 12
+
+1. Close Cubase. Replace the complete Astra Listener.vst3 folder with the bundle under `%LOCALAPPDATA%\AstraListener-051-check\build\Listener_artefacts\Release\VST3`. Verify version 0.5.1 in Plug-in Manager.
+2. In a test project, add two inserts. Leave one at defaults. On the other, change the window, interval, scheduling, mock scenario and checkboxes. Paste a multiline prompt. Select Live but leave capture stopped. No key or paid request is needed.
+3. Save, close and reopen the editor. Check the controls and exact prompt. Make a further settings-only edit, check that Cubase marks the project modified, close the editor, save and quit Cubase.
+4. Relaunch and reopen the project. Verify the inserts have distinct settings and both are stopped with empty histories. Verify the edited insert still shows Live. Switch it to Mock before testing Start.
+
 # v0.5 verification · 14 December 2026
 
 Windows x64 Release and Linux passed both CTest targets, Offline and VST3Bus. Both Linux tests also passed five consecutive runs. The Windows bundle in `%LOCALAPPDATA%\AstraListener-05-check\build\Listener_artefacts\Release\VST3` matched the workspace copy. The manifest reports 0.5.0 with the unchanged effect ID `ABCDEF019182FAEB506E4C6241734C31`. Windows DLL SHA-256 is `36db05baeee32bf7b7686b872b346264dc577d3cf778dfe14edde92cf38e3b2a`. No Live requests were made.

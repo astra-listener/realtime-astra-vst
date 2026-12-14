@@ -17,6 +17,88 @@ You do not need to comment on every passage. Silence is welcome. If you have not
 
 When you do respond, use one to three conversational sentences. Allow your understanding of the performance to develop over time.)";
 
+// Project state belongs to the insert, independently of the editor and engine.
+// Ignore delayed editor notifications from before a host restore.
+Processor::Settings Processor::readSettings(unsigned& version) const {
+    std::lock_guard lock(settingsMutex);
+    version=revision.load();
+    return settings;
+}
+
+void Processor::editSettings(const Settings& next,unsigned version) {
+    {
+        std::lock_guard lock(settingsMutex);
+        if (version!=revision || next==settings) return;
+        settings=next;
+    }
+    updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));
+}
+
+namespace {
+// Stable IDs in the saved format. Append new choices rather than renumbering.
+enum Preset { custom=0, baseline=1, friendMode=2, original=3, flowMode=4 };
+constexpr int stateTag=0x01545341; // AST + format version 1, little endian
+constexpr int liveFlag=1, contextFlag=2, midiFlag=4, detailFlag=8, memoryFlag=16;
+
+Processor::Settings decodeSettings(const void* data,int size) {
+    // Older releases saved a single placeholder byte. Invalid and unknown
+    // formats also fall back to a stopped Mock instance.
+    if (!data || size<14) return {};
+    juce::MemoryInputStream in(data,size_t(size),false);
+    if (in.readInt()!=stateTag) return {};
+    auto byte=[&]{ return int(uint8_t(in.readByte())); };
+    int preset=byte(), interval=byte(), window=byte(), scenario=byte(), schedule=byte(), flags=byte();
+    int length=in.readInt();
+    if (preset>flowMode || interval<1 || interval>60 || window<1 || window>60
+        || scenario>int(Mock::broken) || schedule>int(Schedule::parallel)
+        || flags>31 || length!=size-14) return {};
+    auto* text=static_cast<const char*>(data)+14;
+    if (!juce::CharPointer_UTF8::isValidString(text,length)) return {};
+    Processor::Settings result;
+    result.preset=preset;
+    auto& c=result.config;
+    c.prompt=S::fromUTF8(text,length);
+    if (c.prompt.getNumBytesAsUTF8()!=size_t(length)) return {};
+    c.interval=interval;
+    c.window=window;
+    c.mock=Mock(scenario);
+    c.schedule=Schedule(schedule);
+    c.live=flags&liveFlag;
+    c.context=flags&contextFlag;
+    c.useMidi=flags&midiFlag;
+    c.analysis=flags&detailFlag;
+    c.sessionMemory=flags&memoryFlag;
+    return result;
+}
+}
+
+void Processor::getStateInformation(juce::MemoryBlock& data) {
+    unsigned version;
+    const auto snapshot=readSettings(version);
+    const auto& c=snapshot.config;
+    juce::MemoryOutputStream out(data,false);
+    out.writeInt(stateTag);
+    out.writeByte(char(snapshot.preset));
+    out.writeByte(char(c.interval));
+    out.writeByte(char(c.window));
+    out.writeByte(char(c.mock));
+    out.writeByte(char(c.schedule));
+    out.writeByte(char((c.live?liveFlag:0) | (c.context?contextFlag:0) | (c.useMidi?midiFlag:0)
+                       | (c.analysis?detailFlag:0) | (c.sessionMemory?memoryFlag:0)));
+    auto length=c.prompt.getNumBytesAsUTF8();
+    out.writeInt(int(length));
+    out.write(c.prompt.toRawUTF8(),length);
+}
+
+void Processor::setStateInformation(const void* data,int size) {
+    engine.stop();
+    engine.clear();
+    auto next=decodeSettings(data,size);
+    std::lock_guard lock(settingsMutex);
+    settings=std::move(next);
+    ++revision;
+}
+
 static S number(double v,int digits=3) { return v<0 ? S("?") : S(v,digits); }
 static S tokens(int v) { return v<0 ? S("?") : S(v); }
 static S consoleText(const View& v,Index selected) {
@@ -69,6 +151,23 @@ S clockText(double time) {
 }
 S boundsText(const Turn& t) { return clockText(t.start)+"  -  "+clockText(t.end); }
 
+// TextEditor posts onTextChange asynchronously. Mirror its Value at edit time
+// so an immediate host save includes even the final keystroke.
+class PromptValue final : public juce::Value::ValueSource {
+public:
+    explicit PromptValue(std::function<void(const S&)> callback) : edited(std::move(callback)) {}
+    juce::var getValue() const override { return text; }
+    void setValue(const juce::var& next) override {
+        if (text==next.toString()) return;
+        text=next.toString();
+        edited(text);
+        sendChangeMessage(false);
+    }
+private:
+    S text;
+    std::function<void(const S&)> edited;
+};
+
 struct Theme final : juce::LookAndFeel_V4 {
     Theme() {
         setColour(Button::buttonColourId,control);
@@ -100,7 +199,8 @@ struct Theme final : juce::LookAndFeel_V4 {
 
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
     Processor& owner;
-    unsigned resetID;
+    unsigned resetID=0;
+    bool applying=false;
     Theme theme;
     enum class Page { feedback, settings, debug };
     Page page=Page::feedback;
@@ -115,7 +215,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
     Index meterCount=0, lastRevision=0;
     Time lastRefresh{};
     Time lastNote{};
-    enum Preset { custom=0, baseline, friendMode, original, flowMode };
+    juce::Value promptValue{new PromptValue([this](const S& text){ publish(text); })};
     juce::ComboBox preset;
     Button start{"Start"},finish{"Finish"},stop{"Stop"},clear{"Clear"};
     Label title,warning,cadence,info,capture,request,message,intervalLabel,windowLabel,
@@ -148,7 +248,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
         repaint();
     }
 public:
-    explicit Editor(Processor& p) : AudioProcessorEditor(p),owner(p),resetID(p.resets.load()) {
+    explicit Editor(Processor& p) : AudioProcessorEditor(p),owner(p) {
         setLookAndFeel(&theme);
         for (auto* c : reading) addChildComponent(c);
         for (auto* c : options) addChildComponent(c);
@@ -173,7 +273,10 @@ public:
         preset.addItem("Original",original);
         preset.setTextWhenNothingSelected("Custom");
         preset.onChange=[this]{
-            if (auto id=preset.getSelectedId()) { applyPreset(id); refresh(); }
+            if (auto id=preset.getSelectedId()) {
+                applyControls(id,presetConfig(id));
+                changed();
+            }
         };
         addAndMakeVisible(useMidi);
         addAndMakeVisible(midiStatus);
@@ -186,7 +289,13 @@ public:
         analysis.setTooltip("Requires Use MIDI. Give Astra extra clues about changes in texture, "
                             "dynamics, rhythm and tonal centre. Uses more input tokens in Live mode.");
         midiStatus.setComponentID("midiStatus");
-        useMidi.onClick=[this]{ refresh(); };
+        for (auto* toggle : {&useMidi,&context,&analysis,&sessionMemory})
+            toggle->onClick=[this]{ changed(); };
+        scheduling.onChange=scenario.onChange=[this]{ changed(); };
+        mode.setComponentID("mode");
+        scenario.setComponentID("scenario");
+        interval.setComponentID("interval");
+        window.setComponentID("window");
         midiStatus.setJustificationType(juce::Justification::centredRight);
         label(title,"Astra Listener");
         label(intervalLabel,"Interval");
@@ -208,6 +317,7 @@ public:
         scenario.addItemList({"Mock success","Delay 13 s","Quiet","Timeout","HTTP 401","HTTP 429","Broken SSE"},1);
         for (auto* s : {&interval,&window}) {
             s->setRange(1,60,1);
+            s->onValueChange=[this]{ changed(); };
             s->setSliderStyle(juce::Slider::IncDecButtons);
             s->setTextBoxStyle(juce::Slider::TextBoxLeft,false,57,26);
             s->setTextValueSuffix(" s");
@@ -225,6 +335,7 @@ public:
         earlier.setLineSpacing(1.12f);
         console.setFont(juce::FontOptions(14.f));
         prompt.setReturnKeyStartsNewLine(true);
+        prompt.getTextValue().referTo(promptValue);
         prompt.onTextChange=[this]{ refresh(); };
         instructionsLabel.setComponentID("count");
         status.setComponentID("status");
@@ -242,15 +353,13 @@ public:
         settings.onClick=[this]{ select(Page::settings); };
         debug.onClick=[this]{ select(Page::debug); };
         setSize(860,620);
-        defaults();
-        mode.onChange=[this]{ error={}; refresh(); };
+        restore();
+        mode.onChange=[this]{ error={}; changed(); };
         start.onClick=[this]{
-            Config config{int(interval.getValue()),int(window.getValue()),context.getToggleState(),
-                          mode.getSelectedId()==2,prompt.getText(),Mock(scenario.getSelectedId()-1)};
-            config.useMidi=useMidi.getToggleState();
-            config.schedule=Schedule(scheduling.getSelectedId()-1);
-            config.sessionMemory=sessionMemory.getToggleState() && config.useMidi;
-            config.analysis=analysis.getToggleState() && config.useMidi;
+            if (resetID!=owner.settingsRevision()) { refresh(); return; }
+            auto config=controls(prompt.getText()).config;
+            config.sessionMemory=config.sessionMemory && config.useMidi;
+            config.analysis=config.analysis && config.useMidi;
             error=owner.engine.start(config);
             if (error.isEmpty() && page==Page::settings) select(Page::feedback);
             else refresh();
@@ -261,25 +370,58 @@ public:
         startTimer(20);
     }
     ~Editor() override { stopTimer(); owner.engine.stop(); setLookAndFeel(nullptr); }
-    void defaults() {
-        mode.setSelectedId(1,juce::dontSendNotification);
-        scenario.setSelectedId(1,juce::dontSendNotification);
-        scheduling.setSelectedId(1,juce::dontSendNotification);
-        sessionMemory.setToggleState(false,juce::dontSendNotification);
-        analysis.setToggleState(false,juce::dontSendNotification);
-        applyPreset(baseline);
+
+    void restore() {
+        const auto saved=owner.readSettings(resetID);
+        const auto& c=saved.config;
+        const juce::ScopedValueSetter<bool> guard(applying,true);
+        mode.setSelectedId(c.live?2:1,juce::dontSendNotification);
+        scenario.setSelectedId(int(c.mock)+1,juce::dontSendNotification);
+        scheduling.setSelectedId(int(c.schedule)+1,juce::dontSendNotification);
+        sessionMemory.setToggleState(c.sessionMemory,juce::dontSendNotification);
+        analysis.setToggleState(c.analysis,juce::dontSendNotification);
+        applyControls(saved.preset,c);
     }
+
+    Processor::Settings controls(const S& text) const {
+        Config c{int(interval.getValue()),int(window.getValue()),context.getToggleState(),
+                 mode.getSelectedId()==2,text,Mock(scenario.getSelectedId()-1)};
+        c.useMidi=useMidi.getToggleState();
+        c.schedule=Schedule(scheduling.getSelectedId()-1);
+        c.sessionMemory=sessionMemory.getToggleState();
+        c.analysis=analysis.getToggleState();
+        int id=preset.getSelectedId();
+        if (id) {
+            const auto base=presetConfig(id);
+            if (c.interval!=base.interval || c.window!=base.window || c.context!=base.context
+                || c.useMidi!=base.useMidi || c.prompt!=base.prompt) id=custom;
+        }
+        return {c,id};
+    }
+
+    void publish(const S& text) {
+        if (applying) return;
+        const auto next=controls(text);
+        preset.setSelectedId(next.preset,juce::dontSendNotification);
+        owner.editSettings(next,resetID);
+    }
+
+    void changed() {
+        publish(prompt.getText());
+        refresh();
+    }
+
     static Config presetConfig(int id) {
         if (id==flowMode) { Config c; c.prompt=musicalFlow; return c; }
         if (id==friendMode) return {30,60,true,false,musicalFriend,Mock::success,false};
         if (id==original) return {10,15,true,false,instructions,Mock::success,false};
         return {};
     }
-    void applyPreset(int id) {
-        const auto config=presetConfig(id);
+    void applyControls(int id,const Config& config) {
+        const juce::ScopedValueSetter<bool> guard(applying,true);
         preset.setSelectedId(id,juce::dontSendNotification);
-        interval.setValue(config.interval);
-        window.setValue(config.window);
+        interval.setValue(config.interval,juce::dontSendNotification);
+        window.setValue(config.window,juce::dontSendNotification);
         context.setToggleState(config.context,juce::dontSendNotification);
         useMidi.setToggleState(config.useMidi,juce::dontSendNotification);
         prompt.setText(config.prompt,false);
@@ -366,7 +508,7 @@ public:
     void refresh() {
         lastRevision=owner.engine.responseVersion();
         lastRefresh=Clock::now();
-        if (resetID!=owner.resets) { resetID=owner.resets; defaults(); }
+        if (resetID!=owner.settingsRevision()) restore();
         auto v=owner.engine.view();
         bool live=mode.getSelectedId()==2;
         for (auto* c : fields) c->setEnabled(!v.running);
@@ -382,12 +524,6 @@ public:
         analysis.setEnabled(!v.running && useMidi.getToggleState());
         sessionMemory.setEnabled(!v.running && useMidi.getToggleState());
         int n=int(interval.getValue()), w=int(window.getValue());
-        if (auto id=preset.getSelectedId()) {
-            const auto c=presetConfig(id);
-            if (n!=c.interval || w!=c.window || context.getToggleState()!=c.context
-                || useMidi.getToggleState()!=c.useMidi || prompt.getText()!=c.prompt)
-                preset.setSelectedId(custom,juce::dontSendNotification);
-        }
         bool variable=scheduling.getSelectedId()==3;
         label(summary,S(w)+(variable?" s / target ":" s clips every ")+S(n)+" s");
         if (v.inputNotes!=meterCount) { meterCount=v.inputNotes; lastNote=Clock::now(); }

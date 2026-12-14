@@ -56,6 +56,7 @@ struct Config {
     bool useMidi=true;
     Schedule schedule=Schedule::fixed;
     bool analysis=false, sessionMemory=false;
+    bool operator==(const Config&) const = default;
 };
 struct Observation { double start, end; S text; };
 struct Clip {
