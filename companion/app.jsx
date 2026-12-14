@@ -108,6 +108,8 @@ function App() {
         {earlier.map(note=><article key={note.id}><time>{note.range}</time><p>{note.text}</p></article>)}
       </section>}
     </main>
+    <footer><a href="https://github.com/astra-listener/realtime-astra-vst/releases/tag/v0.7.0"
+      target="_blank" rel="noreferrer">Source code · AGPLv3</a></footer>
   </div>
 }
 

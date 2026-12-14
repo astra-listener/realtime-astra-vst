@@ -8,7 +8,9 @@
 
 Astra Listener is a VST3 plug-in that listens as you play piano and occasionally offers a short written observation. It might pick out an inner voice, notice how you stretch a phrase, or catch two harmonies colliding. You can keep playing without exporting a take, loading a score or asking a question.
 
-**v0.7 · Experimental · Windows x64 · Cubase 12 listening tests pending · Build from source**
+**v0.7.0 · Experimental · Windows x64**
+
+[**Download the Windows installer**](https://github.com/astra-listener/realtime-astra-vst/releases/download/v0.7.0/Astra-Listener-0.7.0-Windows-x64-Setup.exe) · [Manual ZIP](https://github.com/astra-listener/realtime-astra-vst/releases/download/v0.7.0/Astra-Listener-0.7.0-Windows-x64.zip) · [Release notes and checksums](https://github.com/astra-listener/realtime-astra-vst/releases/tag/v0.7.0)
 
 [Get started](#get-started-in-cubase) · [Phone and tablet](#phone-and-tablet-display) · [Live setup](#start-a-live-session) · [Cost and privacy](#cost-and-privacy) · [Build and test](#build-and-test) · [Roadmap](docs/05-backlog.md) · [Contribute](#contribute)
 
@@ -66,9 +68,14 @@ At the default settings, Astra hears the last **12 seconds** of playing every **
 
 ## Get started in Cubase
 
-The repository contains source code. [Build the Windows VST3](#build-and-test) first. You can try the whole interface offline without an API key.
+Close Cubase and other audio hosts. Choose **one** download from the [Windows release](https://github.com/astra-listener/realtime-astra-vst/releases/tag/v0.7.0). No compiler or API key is needed to try Mock. The binaries are unsigned, so Windows may show an unknown publisher warning. Check the download with `Get-FileHash` in PowerShell against `SHA256SUMS.txt` on the release page.
 
-1. **Install the plug-in.** Close Cubase. Copy the entire `Astra Listener.vst3` folder, including `Contents`, from `build\Listener_artefacts\Release\VST3` to `C:\Program Files\Common Files\VST3\`. Keep one copy in the scan paths.
+- **Installer** — Run Setup and approve the administrator prompt. It installs the VST3 for all users. With Cubase 12 in its standard location, you can include **Cubase 12 with Astra** and **Manage Astra API Key** in the Start menu. Cubase itself is separate.
+- **ZIP** — Extract the archive and copy the entire `Astra Listener.vst3` folder, including `Contents`, to `C:\Program Files\Common Files\VST3\`. Keep the optional `AstraLauncher.exe` outside the plug-in folder.
+
+Keep one copy of the plug-in in the scan paths. To uninstall, close your hosts and remove **Astra Listener** in Windows Installed apps, or delete the files you copied manually. Saved keys remain until you [forget them](tools/windows/README.md).
+
+1. **Open Cubase.** For Mock, use your usual Cubase shortcut.
 2. **Find it in Cubase.** Open **Studio → VST Plug-in Manager → Rescan All**. Search VST Effects for **Astra Listener** by Piano Lab. If it’s missing, check the blocklist and [Cubase 12 toolbar reference](https://archive.steinberg.help/cubase_ai/v12/en/Cubase_AI_12_Operation_Manual_en.pdf#page=470).
 3. **Choose what Astra hears.** Add it as an insert on the piano’s audio channel after the instrument. Use Stereo Out only if you want it to hear the whole mix. Play a few notes and check the input meter.
 4. **Route MIDI if you want it.** Follow the [Cubase MIDI guide](docs/04-midi.md) and watch for the note indicator. For audio alone, untick **Use MIDI**. Missing MIDI does not prevent audio capture.
@@ -125,13 +132,7 @@ The footer shows a running estimate. **Partial** means some usage is unknown. Ch
 
 Confirm your API project has billing and access to `gpt-6.3-astra`. Close all Cubase instances. Choose how to provide your [API key](https://platform.openai.com/api-keys).
 
-**Remember the key on Windows.** Run this once from the repository root to install the optional [Cubase launcher](tools/windows/README.md).
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\windows\Launcher.ps1
-```
-
-Open **Cubase 12 with Astra** on your desktop. Paste the key into the masked dialog on first launch. Windows encrypts the saved key for your user account. Use **Manage Astra API Key** in the Start menu to replace or forget it. See the [launcher guide](tools/windows/README.md) for other Cubase paths, security considerations and removal.
+**Remember the key on Windows.** Open **Cubase 12 with Astra** from the Start menu or run the extracted ZIP’s `AstraLauncher.exe`. Paste the key into the masked dialog on first launch. Windows encrypts the saved key for your user account. Use **Manage Astra API Key** in the Start menu to replace or forget it. See the [launcher guide](tools/windows/README.md) for other Cubase paths, security considerations and removal.
 
 **One session without saving the key.** Open PowerShell, adjust the executable path if needed and run the following block. Paste your key when prompted.
 
@@ -252,4 +253,4 @@ Developers can start with the [listening tests and backlog](docs/05-backlog.md).
 
 ## Licence
 
-This repository does not yet specify a licence for the project code. See the [JUCE 8.0.8 licence](https://github.com/juce-framework/JUCE/blob/8.0.8/LICENSE.md) for the framework’s terms.
+Astra Listener is free software under the [GNU Affero General Public License version 3 only](LICENSE), without warranty. Third-party components retain their own licences. This build uses [JUCE 8.0.8](https://github.com/juce-framework/JUCE/blob/8.0.8/LICENSE.md) under AGPLv3 and the bundled VST3 SDK under GPLv3. See the [release build guide](tools/release/README.md) and the notices included in each download.

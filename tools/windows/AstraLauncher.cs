@@ -13,7 +13,7 @@ internal static class AstraLauncher
     static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AstraListener");
     static readonly string KeyFile = Path.Combine(Folder, "openai.dpapi");
     // The installer binds one chosen executable. Launch arguments cannot redirect the key.
-    const string Cubase = Installation.Cubase;
+    static readonly string Cubase = Installation.Cubase;
 
     static string LoadKey(string file)
     {

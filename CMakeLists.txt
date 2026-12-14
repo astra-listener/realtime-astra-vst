@@ -5,6 +5,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Configure with -A x64")
 endif()
+if(MSVC)
+    # Keep the distributed VST3 self-contained on machines without MSVC.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 include(FetchContent)
 FetchContent_Declare(JUCE
     URL https://codeload.github.com/juce-framework/JUCE/tar.gz/refs/tags/8.0.8

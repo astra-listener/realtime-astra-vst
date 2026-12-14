@@ -52,3 +52,5 @@ article p {color:var(--sub); font:calc(clamp(21px,2.5vw,31px)*var(--scale))/1.35
   .current {padding:18px 0}
   .lead {font-size:calc(clamp(26px,4vw,43px)*var(--scale)); margin-top:10px}
 }
+footer {max-width:1150px; margin:28px auto 0; font-size:13px}
+footer a {color:var(--sub); text-underline-offset:3px}

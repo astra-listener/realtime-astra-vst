@@ -1,3 +1,11 @@
+# Windows release v0.7.0 · 14 December 2026
+
+The downloadable release adds a source link in the companion and links the MSVC runtime statically. The packaged VST3 DLL SHA-256 is `3af9d899b2e0517aaaebb00acbf5ddd13686e1b906bde2f13aed1abe0716b472`. Use the release checksums for Setup and the ZIP. Earlier hashes below refer to development builds.
+
+- Windows and Linux each passed five consecutive runs of Offline and VST3Bus. The two-screen Chromium test passed. The launcher passed its dummy-key tests.
+- An isolated Windows build of the installer passed install, upgrade, shortcuts, key management launcher self-test, VST3 host checks and uninstall, preserving an unrelated file. The six payload files extracted from the production installer matched the ZIP byte for byte.
+- Manual checks remain for the unsigned production installer on clean Windows, including UAC, launcher selection with and without a standard Cubase 12 installation, discovery in Cubase, Start menu launch, removal in Installed apps and the physical device checks below. No real key or paid request was used.
+
 # v0.7 verification · 14 December 2026
 
 The [phone and tablet display](README.md#phone-and-tablet-display) is built into the Windows x64 Release VST3. The workspace bundle matched the MSVC output. The manifest reports 0.7.0 with unchanged effect ID `ABCDEF019182FAEB506E4C6241734C31`. DLL SHA-256 is `f67555c005325c77a43a2aca6c319a8de0484f7a3bb8da3abddd0d780cabc4fc`.

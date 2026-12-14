@@ -2,7 +2,13 @@
 
 This optional launcher remembers an OpenAI API key for the current Windows user. The VST3 still starts in Stopped / Mock. You choose when to start Live. The launcher does not install the VST3 or send requests to OpenAI.
 
-## Install
+## Windows downloads
+
+The [Windows release](https://github.com/astra-listener/realtime-astra-vst/releases/tag/v0.7.0) includes a prebuilt launcher for the default Cubase 12 location. Setup offers it under **Start → Astra Listener** when it finds Cubase 12. For the ZIP, run `AstraLauncher.exe` from a trusted extracted folder. Run it with `--manage` to replace or forget a key. Close Cubase first. All variants use the same per-user key file.
+
+To remove the installer version, use Windows Installed apps. For the ZIP, remove the extracted executable. Use **Forget key** first if desired. Neither method removes older shortcuts installed by the script below.
+
+## Install from source or choose a different Cubase path
 
 From the repository root, run the following in Windows PowerShell as your usual user. Setup builds the launcher locally using the 64-bit .NET Framework 4.x C# compiler and tests it with dummy data. There is no need to enter an API key during installation.
 
@@ -19,11 +25,11 @@ Setup defaults to the standard Cubase 12 location. For another version or path, 
 
 ## Where the key goes
 
-The launcher stores `openai.dpapi` next to `AstraLauncher.exe` in `%LOCALAPPDATA%\AstraListener`. It uses [Windows data protection for the current user](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope). Other applications running as that user can also decrypt it. Keep the file private.
+The launcher stores `openai.dpapi` in `%LOCALAPPDATA%\AstraListener`. It uses [Windows data protection for the current user](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.dataprotectionscope). Other applications running as that user can also decrypt it. Keep the file private.
 
 The launcher supplies `OPENAI_API_KEY` in the new Cubase process environment. It never sets a persistent Windows environment variable or passes the key on the command line. Cubase, loaded plug-ins and child processes can access the key. Only use trusted software. For a session without a saved key, see the [manual PowerShell option](../../README.md#start-a-live-session).
 
-## Test or uninstall
+## Test or uninstall the script version
 
 Run the test without Cubase or an API key. It uses temporary folders and a child process to test encrypted storage, replacement, environment inheritance, installation, upgrades and cleanup.
 
