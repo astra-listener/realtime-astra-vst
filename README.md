@@ -34,7 +34,7 @@ These are selected moments from development sessions. Astra also gets things wro
 
 ## What’s new since v0.4
 
-Try **[Musical Presence](docs/screenshots/presence.png)**. Play a phrase, take it somewhere else, then bring it back in another key. Astra looks for the return and listens for how you shape the arrival. A sudden change in the playing can bring the next request forward by up to 2.5 seconds at the preset’s default interval.
+Try **[Musical Presence](docs/screenshots/presence.png)**. Play a phrase, take it somewhere else, then bring it back in another key. Astra looks for the return and listens for how you shape the arrival.
 
 - **v0.7** brings [live feedback to your music stand](#phone-and-tablet-display). Scan a QR code in the plug-in to follow along in a browser.
 - **v0.6** uses 10-second clips for Musical Presence. In Debug, look for **Event** to see what prompted an early request and the estimated delay until feedback appeared. Attentive Companionship remains the default.
@@ -168,11 +168,17 @@ You can edit the instructions up to 8,192 characters. Longer pastes remain edita
 
 ## Limitations and roadmap
 
-**Feedback arrives after the musical event.** On Fixed interval a note played just after a capture boundary can wait nearly a full interval before dispatch. An early slot in Musical events can leave a longer gap afterwards. Upload and response time come on top of that. One closing bass octave took just over nine seconds to get a comment. The audio itself still passes through unchanged.
+**Timing.** Musical Presence listens for cues such as a sudden accent or a pause. By default, it waits for 10 seconds of music before the first request. After that, it can send the next clip up to 2.5 seconds early. The following request stays on its original schedule, so the gap afterwards can be longer. Upload and model response time still vary. Astra may also let a moment pass in silence.
 
-**Treat musical claims as suggestions.** A short excerpt can make a passing chord sound like a key change. MIDI helps check pitches, but it cannot tell which hand played a note. The experimental pause detector can also mistake a rest for a phrase ending.
+**Musical accuracy.** A passing chord can sound like a key change, and a rest can sound like the end of a phrase. MIDI helps check pitches, but it can’t tell which hand played them. Session memory can help Astra recognise a returning theme, though a repeated accompaniment can also look like a match.
 
-The [development backlog](docs/05-backlog.md) tracks listening tests for harmonic accuracy, pacing and response time. To compare presets, use **Fixed interval** and leave **Musical detail** and **Session memory** off. Change one setting per pass.
+### What we’re testing next
+
+- **Timing and cost.** Replay the same take with Musical Presence and change only the schedule between **Musical events** and **Fixed interval**. Check whether comments land closer to the phrase that prompted them and how much each pass costs.
+- **Musical context.** Test whether Session memory picks up a theme returning in a new key and distinguishes a brief change of colour from a modulation.
+- **At the piano.** Check the [companion display](#phone-and-tablet-display) on iPad and Android for readability from the bench, how closely it follows the plug-in and how it recovers after the screen sleeps.
+
+See the [development backlog](docs/05-backlog.md) for listening examples and the [verification report](VERIFICATION.md) for automated results and manual checks.
 
 <details>
 <summary>Experimental schedules and latency diagnostics</summary>
