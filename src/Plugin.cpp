@@ -1,4 +1,5 @@
 #include "Plugin.h"
+#include "Pairing.h"
 #include "Flow.h"
 static_assert(sizeof(astra::musicalFlow)-1<=astra::promptLimit);
 
@@ -207,7 +208,9 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
     unsigned resetID=0;
     bool applying=false;
     Theme theme;
-    enum class Page { feedback, settings, debug };
+    enum class Page { feedback, settings, debug, companion };
+    Pairing pairing;
+    Button companion{"Companion"};
     Page page=Page::feedback;
     Button feedback{"Feedback"},settings{"Settings"},debug{"Debug"};
     juce::ComboBox mode,scenario;
@@ -246,6 +249,9 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
             tab.setToggleState(page==which,juce::dontSendNotification);
             for (auto* c : group) c->setVisible(page==which);
         };
+        if (page==Page::companion) pairing.chooseNetwork();
+        companion.setToggleState(page==Page::companion,juce::dontSendNotification);
+        pairing.setVisible(page==Page::companion);
         show(feedback,reading,Page::feedback);
         show(settings,options,Page::settings);
         show(debug,diagnostics,Page::debug);
@@ -261,6 +267,11 @@ public:
         for (auto* c : {&title,&warning,&status,&session,&cost,&summary}) addAndMakeVisible(c);
         for (auto* b : {&feedback,&settings,&debug,&start,&finish,&stop,&clear})
             addAndMakeVisible(b);
+        addChildComponent(pairing);
+        pairing.setComponentID("pairing");
+        addAndMakeVisible(companion);
+        companion.setComponentID("companion");
+        companion.onClick=[this]{ select(Page::companion); };
         addAndMakeVisible(mode);
         addAndMakeVisible(preset);
         preset.setComponentID("preset");
@@ -385,6 +396,7 @@ public:
     ~Editor() override { stopTimer(); owner.engine.stop(); setLookAndFeel(nullptr); }
 
     void restore() {
+        pairing.stop();
         const auto saved=owner.readSettings(resetID);
         const auto& c=saved.config;
         const juce::ScopedValueSetter<bool> guard(applying,true);
@@ -465,6 +477,8 @@ public:
     }
     void resized() override {
         title.setBounds(62,13,252,44);
+        pairing.setBounds(24,148,812,408);
+        companion.setBounds(364,18,144,34);
         feedback.setBounds(516,18,108,34); settings.setBounds(632,18,98,34); debug.setBounds(738,18,98,34);
         mode.setBounds(24,74,96,34); preset.setBounds(132,74,236,34);
         summary.setBounds(375,74,143,34);
@@ -495,8 +509,7 @@ public:
         S history;
         for (auto it=v.rows.rbegin();it!=v.rows.rend();++it) {
             const auto& r=it->result;
-            bool streaming=r.status=="pending" && !S("[QUIET]").startsWith(r.text.trim());
-            if ((r.status!="complete" && !streaming) || r.text.trim().isEmpty()) continue;
+            if (!Companion::visible(*it)) continue;
             if (!newest) newest=&*it;
             else history << boundsText(*it) << "     " << r.text << "\n\n";
         }
@@ -531,6 +544,12 @@ public:
         if (resetID!=owner.settingsRevision()) restore();
         auto v=owner.engine.view();
         bool live=mode.getSelectedId()==2;
+        if (pairing.active()) {
+            if (!v.running && v.rows.empty()) v.config.live=live;
+            pairing.publish(v);
+        }
+        companion.setButtonText(pairing.active()?"Sharing on":"Companion");
+        companion.setColour(Button::textColourOffId,pairing.active()?mint:ink);
         for (auto* c : fields) c->setEnabled(!v.running);
         scenario.setEnabled(!live && !v.running);
         start.setVisible(!v.running); stop.setVisible(v.running); clear.setVisible(!v.running);

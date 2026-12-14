@@ -1,4 +1,5 @@
 #include "Plugin.h"
+#include "Pairing.h"
 #include <iostream>
 
 using namespace astra;
@@ -256,6 +257,25 @@ static void editorViews() {
     };
     CHECK(field("latest")->isVisible() && !field("console")->isVisible());
     snapshot("initial");
+    click("companion");
+    auto* pairing=editor->findChildWithID("pairing");
+    CHECK(pairing && pairing->isVisible());
+    auto* network=dynamic_cast<juce::ComboBox*>(pairing->findChildWithID("network"));
+    auto* share=dynamic_cast<juce::TextButton*>(pairing->findChildWithID("share"));
+    CHECK(network && share);
+    snapshot("companion");
+    network->setSelectedItemIndex(network->getNumItems()-1,juce::sendNotificationSync);
+    CHECK(network->getText()=="127.0.0.1");
+    share->onClick();
+    CHECK(!network->isEnabled() && !r.e.view().running);
+    snapshot("pairing");
+    click("feedback");
+    CHECK(!pairing->isVisible());
+    click("companion");
+    CHECK(!network->isEnabled());
+    share->onClick();
+    CHECK(network->isEnabled());
+    click("feedback");
     auto* midi=dynamic_cast<juce::ToggleButton*>(editor->findChildWithID("midi"));
     CHECK(midi && midi->getToggleState());
     CHECK(field("prompt")->getText()==attentive);
@@ -1057,10 +1077,110 @@ static void musicalEvents() {
     }
 }
 
+static void companionChecks() {
+    View v;
+    v.config.prompt="private instructions";
+    v.lastMidiEvidence="private notes";
+    for (int i=1;i<=9;++i) {
+        auto& t=v.rows.emplace_back();
+        t.session=1;
+        t.number=i;
+        t.result.status="complete";
+        t.result.text="Observation "+S(i);
+        t.evidence="private pitch";
+    }
+    auto& last=v.rows.back();
+    last.result.status="pending";
+    last.result.text="[QUI";
+    auto payload=Companion::snapshot(v);
+    CHECK(payload.find("private")==std::string::npos);
+    auto entries=juce::JSON::parse(S(payload))["comments"];
+    CHECK(entries.size()==6 && entries[0]["text"].toString()=="Observation 8");
+    last.result.text="First few words...";
+    CHECK(juce::JSON::parse(S(Companion::snapshot(v)))["comments"][0]["streaming"]);
+    last.result.status="cancelled";
+    CHECK(Companion::snapshot(v)==payload);
+
+    Companion server;
+    CHECK(!server.active() && server.start("0.0.0.0").isNotEmpty());
+    CHECK(server.start("127.0.0.1").isEmpty());
+    auto link=server.url();
+    auto port=link.fromLastOccurrenceOf(":",false,false).getIntValue();
+    auto key=link.fromLastOccurrenceOf("#",false,false);
+    CHECK(key.length()==32 && key.containsOnly("0123456789abcdef"));
+    auto request=[&](juce::StreamingSocket& socket,const S& path) {
+        CHECK(socket.connect("127.0.0.1",port,1000));
+        auto get="GET "+path+" HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        CHECK(socket.write(get.toRawUTF8(),int(get.getNumBytesAsUTF8()))>0);
+        char buffer[4096];
+        S data;
+        while (!data.contains("404 Not Found") && !data.contains("Observation 8")) {
+            CHECK(socket.waitUntilReady(true,2000)==1);
+            auto n=socket.read(buffer,sizeof(buffer),false);
+            CHECK(n>0);
+            data<<S::fromUTF8(buffer,n);
+        }
+        return data;
+    };
+    server.publish(v);
+    juce::StreamingSocket invalid,valid;
+    CHECK(request(invalid,"/events/missing").contains("404 Not Found"));
+    CHECK(request(valid,"/events/"+key).contains("text/event-stream"));
+    CHECK(server.viewers()==1);
+    server.stop();
+    CHECK(server.url().isEmpty() && !server.active() && server.viewers()==0);
+    CHECK(server.start("127.0.0.1").isEmpty());
+    CHECK(server.url().fromLastOccurrenceOf("#",false,false)!=key);
+}
+
+// Browser integration fixture. Uses the real processor, scheduler and response
+// parser with scripted transport. Only binds loopback, never submits audio.
+static void companionFixture() {
+    int calls=0;
+    Rig r(8000,1,[&](auto&,auto&,auto&,auto& sink){
+        const char* replies[]={
+            "The bass holds steady while the melody seems to catch its breath.",
+            "That little pause makes the return feel almost inevitable.",
+            "You let those chords melt away. There's such a lonely sweetness to the last few notes.",
+            "[QUIET]"};
+        std::string text=replies[calls++%4];
+        sink("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\""+text+"\"}]}]}}\n\n");
+        return Http{200};
+    });
+    Companion server;
+    CHECK(server.start("127.0.0.1").isEmpty());
+    juce::MemoryOutputStream png;
+    CHECK(juce::PNGImageFormat().writeImageToStream(pairingImage(server.url()),png));
+    std::cout<<server.url()<<" "<<juce::Base64::toBase64(png.getData(),png.getDataSize())<<std::endl;
+    for (std::string action; std::getline(std::cin,action);) {
+        if (action=="start") {
+            CHECK(r.e.start({5,10}).isEmpty());
+            calls=0;
+        } else if (action=="next") {
+            int expected=calls+1;
+            r.feed(8000*(expected==1?10:5));
+            r.done(size_t(expected));
+        } else if (action=="stop") r.e.stop();
+        else if (action=="clear") r.e.clear();
+        else if (action=="end") break;
+        auto v=r.e.view();
+        if (action=="partial") {
+            auto& t=v.rows.emplace_back();
+            t.number=99;
+            t.result.status="pending";
+            t.result.text="The rising phrase";
+        }
+        server.publish(v);
+        std::cout<<"ok"<<std::endl;
+    }
+}
+
 int main(int argc,char** argv) {
     try {
         if (argc==2 && S(argv[1])=="--benchmark") { benchmark(); return 0; }
         juce::ScopedJuceInitialiser_GUI init;
+        if (argc==2 && S(argv[1])=="--companion") { companionFixture(); return 0; }
+        companionChecks();
        #if JUCE_WINDOWS
         editorViews();
        #endif

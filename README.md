@@ -8,9 +8,9 @@
 
 Astra Listener is a VST3 plug-in that listens as you play piano and occasionally offers a short written observation. It might pick out an inner voice, notice how you stretch a phrase, or catch two harmonies colliding. You can keep playing without exporting a take, loading a score or asking a question.
 
-**v0.6 · Experimental · Windows x64 · Cubase 12 listening tests pending · Build from source**
+**v0.7 · Experimental · Windows x64 · Cubase 12 listening tests pending · Build from source**
 
-[Get started](#get-started-in-cubase) · [Live setup](#start-a-live-session) · [Cost and privacy](#cost-and-privacy) · [Build and test](#build-and-test) · [Roadmap](docs/05-backlog.md) · [Contribute](#contribute)
+[Get started](#get-started-in-cubase) · [Phone and tablet](#phone-and-tablet-display) · [Live setup](#start-a-live-session) · [Cost and privacy](#cost-and-privacy) · [Build and test](#build-and-test) · [Roadmap](docs/05-backlog.md) · [Contribute](#contribute)
 
 ![Astra Listener in Mock mode with a large current observation and two earlier comments](docs/screenshots/feedback.png)
 
@@ -36,6 +36,7 @@ These are selected moments from development sessions. Astra also gets things wro
 
 Try **[Musical Presence](docs/screenshots/presence.png)**. Play a phrase, take it somewhere else, then bring it back in another key. Astra looks for the return and listens for how you shape the arrival. A sudden change in the playing can bring the next request forward by up to 2.5 seconds at the preset’s default interval.
 
+- **v0.7** brings [live feedback to your music stand](#phone-and-tablet-display). Scan a QR code in the plug-in to follow along in a browser.
 - **v0.6** uses 10-second clips for Musical Presence. In Debug, look for **Event** to see what prompted an early request and the estimated delay until feedback appeared. Attentive Companionship remains the default.
 - **v0.5.1** added [per-insert project settings](#saving-a-cubase-project), including custom prompts. If you’re upgrading from an older version, configure each insert once and save your project again. Capture always starts stopped.
 - **v0.5** added [Session memory](docs/04-midi.md#session-memory). Musical Presence enables it automatically. Route MIDI from your piano to give Astra clues about returning phrases and changes in harmony.
@@ -74,6 +75,25 @@ The repository contains source code. [Build the Windows VST3](#build-and-test) f
 5. **Start in Mock.** Press **Start** and play for 12 seconds. Expect a simulated comment, then another opportunity at 17 and 22 seconds. Choose **Quiet** or **Delay 13 s** in Settings to see how silence and slow responses look.
 
 To hear what Astra makes of your playing, read [Cost and privacy](#cost-and-privacy), then [launch Cubase with your API key](#start-a-live-session). Select **Live** and press **Start**. Try playing the same passage twice, bringing out a different voice the second time. See whether Astra notices without being told.
+
+### Phone and tablet display
+
+Prop your phone or tablet on the music stand. The VST3 serves the display itself, so there’s no separate app to install or server to launch.
+
+1. Connect the phone or tablet to the same trusted home network as the Cubase PC. The PC can use Ethernet.
+2. Open **Companion** in Astra Listener. Select the PC’s Wi-Fi or Ethernet address and click **Start sharing**. If Windows asks, allow Cubase on **Private** networks only.
+3. Scan the QR code with the device camera and open the link in the browser. **Copy link** also works. The address alone omits the pairing token. Check the connected screen count in the plug-in.
+4. Keep the editor open. You can switch back to **Feedback**. Press **Start** in **Mock** for a free test, or join a take already in progress. Quiet turns leave the last observation in place.
+
+<img src="docs/screenshots/tablet.png" width="72%" alt="Tablet showing the current simulated observation above two earlier comments"> <img src="docs/screenshots/phone.png" width="25%" alt="The same simulated take on a phone">
+
+Tap **A−** or **A+** to adjust type size, the sun to change theme or the corners to hide history. For a long take, temporarily extend your device’s screen timeout. The page reconnects after a brief interruption while sharing stays on.
+
+**Stop** ends the take and leaves the display paired. **Clear** removes the comments. **Stop sharing** in the **Sharing on** tab disconnects viewers and revokes the link. Closing the editor also ends sharing. Scan the new code next time.
+
+**Privacy.** Sharing starts off. Anyone on the network with the link can see up to six recent comments, their time ranges, mode and listening status. Local HTTP is unencrypted. Keep the QR code out of public recordings. The companion receives no audio, MIDI data, prompts or API keys. It cannot control Cubase or start a paid request.
+
+**Trouble connecting?** Avoid guest Wi-Fi, VPN and virtual adapters. `127.0.0.1` works only on the PC. Stop sharing, choose the correct network, restart sharing and rescan. Check whether the router isolates wireless clients. Leave the firewall enabled.
 
 ### Ending a take
 
@@ -179,9 +199,9 @@ In **Debug** choose a turn from **All turns** to see the actual MIDI evidence se
 
 ## Build and test
 
-The v0.6 Windows and Linux builds each passed five consecutive runs of both automated tests. These checks cover the processor and the exported VST3, including project state. The [verification report](VERIFICATION.md) lists the remaining Cubase listening tests.
+The v0.7 Windows and Linux builds each passed five consecutive runs of both automated tests. These checks cover the processor and the exported VST3, including project state and the local companion server. See the [companion developer guide](companion/README.md) for the separate browser test. The [verification report](VERIFICATION.md) lists the remaining Cubase listening tests.
 
-The tested Windows toolchain is Windows 11 x64, Visual Studio 2022 Build Tools 17.14.46 with Desktop development with C++, MSVC v143 14.44.35207 (compiler 19.44.35230), Windows SDK 10.0.26100.0 and bundled CMake 3.31.6-msvc6. Use the x64 Native Tools Command Prompt for VS 2022 in a fresh Windows checkout on a short local path. If copying from WSL, include `CMakeLists.txt`, `src`, `tests` and `docs/prompts`. CMake embeds the Musical Flow preset at configure time. Configure needs Internet access for the SHA-256-pinned JUCE 8.0.8 archive. JUCE includes the VST3 SDK. No other SDK, package manager or API key is needed.
+The tested Windows toolchain is Windows 11 x64, Visual Studio 2022 Build Tools 17.14.46 with Desktop development with C++, MSVC v143 14.44.35207 (compiler 19.44.35230), Windows SDK 10.0.26100.0 and bundled CMake 3.31.6-msvc6. Use the x64 Native Tools Command Prompt for VS 2022 in a fresh Windows checkout on a short local path. If copying from WSL, include `CMakeLists.txt`, `src`, `tests`, `companion/dist` and `docs/prompts`. CMake embeds the Musical Flow preset at configure time. Configure needs Internet access for the SHA-256-pinned JUCE 8.0.8 archive. JUCE includes the VST3 SDK. No other SDK, package manager or API key is needed.
 
 Run these commands from the repository root.
 

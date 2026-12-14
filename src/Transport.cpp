@@ -68,7 +68,7 @@ Http live(const std::string& body,const Cancel& cancelled,const Sink& sink) {
     if (key.isEmpty() || key.containsAnyOf("\r\n")) return {401};
     S headers=("Content-Type: application/json\r\nAuthorization: Bearer "+key+"\r\n");
     Http network{0,"network error"};
-    Handle session{WinHttpOpen(L"AstraListener/0.6.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Handle session{WinHttpOpen(L"AstraListener/0.7.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                 nullptr,nullptr,WINHTTP_FLAG_ASYNC)};
     if (!session.value || !WinHttpSetTimeouts(session.value,10000,10000,45000,45000)) return network;
     Handle host{WinHttpConnect(session.value,L"api.openai.com",INTERNET_DEFAULT_HTTPS_PORT,0)};

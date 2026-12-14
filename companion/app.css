@@ -1,0 +1,54 @@
+* {box-sizing:border-box}
+body {margin:0; background:#10161b; font:16px system-ui,-apple-system,sans-serif}
+.page {
+  --bg:#10161b; --ink:#f6f1e7; --sub:#b6c1c7; --accent:#8ce4c5; --rule:#324048;
+  --wash:#183031; --warn:#f1b38b; --scale:1;
+  background:radial-gradient(ellipse 85% 68% at 12% -12%,var(--wash),transparent),var(--bg);
+  color:var(--ink); min-height:100vh; min-height:100dvh;
+  padding:max(14px,env(safe-area-inset-top)) max(5vw,env(safe-area-inset-right),env(safe-area-inset-left)) max(32px,env(safe-area-inset-bottom));
+}
+.light {--bg:#faf6ed; --ink:#202b30; --sub:#526166; --accent:#146650; --rule:#cdd4ca; --wash:#dcebe1; --warn:#a04820}
+.size0 {--scale:.8}
+.size2 {--scale:1.24}
+.size3 {--scale:1.5}
+header, main {max-width:1150px; margin:auto}
+header,.brand,nav,.meta,.meta div {display:flex; align-items:center}
+header {justify-content:space-between; padding-bottom:14px; border-bottom:1px solid var(--rule); gap:6px}
+.brand {gap:10px; font-size:clamp(15px,2.5vw,22px); font-weight:680; letter-spacing:-.04em;line-height:1.1}
+.brand svg {fill:var(--accent); flex:none}
+button {font:500 17px system-ui; color:inherit; background:transparent; border:0; border-radius:12px; width:46px; height:46px; display:grid; place-items:center; padding:0; cursor:pointer; touch-action:manipulation}
+button:disabled {opacity:.3}
+button[aria-pressed=true],button:active {color:var(--accent); background:var(--wash)}
+button:focus-visible {outline:2px solid var(--accent)}
+button svg {width:23px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round}
+.current {display:flex; flex-direction:column; justify-content:center; min-height:48vh; padding:clamp(32px,7vh,92px) 0}
+.focus .current {min-height:calc(100vh - 125px); min-height:calc(100dvh - 125px)}
+.meta {gap:16px; flex-wrap:wrap; font-weight:550; font-size:clamp(13px,1.6vw,16px); color:var(--sub)}
+.online {color:var(--accent)}
+.offline {color:var(--warn)}
+i {width:9px; height:9px; border-radius:50%; background:currentColor; margin-right:10px; box-shadow:0 0 0 5px var(--wash)}
+time {font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--sub)}
+.meta time {margin-left:auto}
+p {margin:0; overflow-wrap:anywhere}
+.lead {margin-top:clamp(20px,3vh,40px); font:calc(clamp(32px,5.45vw,69px)*var(--scale))/1.19 Georgia,'Times New Roman',serif; letter-spacing:-.025em; text-wrap:pretty}
+.cursor {display:inline-block; width:.08em; height:.8em; margin-left:.12em; background:var(--accent)}
+.help {color:var(--sub); font-size:clamp(17px,2vw,23px); margin-top:20px; max-width:38em; line-height:1.5}
+.earlier {border-top:1px solid var(--rule)}
+h2 {font-size:13px; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:26px 0 6px}
+article {display:grid; grid-template-columns:9em 1fr; align-items:baseline; gap:1em; padding:19px 0; border-bottom:1px solid var(--rule)}
+article p {color:var(--sub); font:calc(clamp(21px,2.5vw,31px)*var(--scale))/1.35 Georgia,'Times New Roman',serif}
+@media(max-width:620px){
+  .brand {gap:6px}
+  .brand svg {width:23px}
+  button {width:42px; height:44px}
+  .meta {gap:10px; font-size:12px}
+  .meta i {width:7px; height:7px; margin-right:7px}
+  article {grid-template-columns:1fr; gap:8px}
+  article time {font-size:13px}
+}
+@media(max-height:540px) and (orientation:landscape){
+  .page {padding-top:4px; padding-bottom:8px}
+  header {padding-bottom:4px}
+  .current {padding:18px 0}
+  .lead {font-size:calc(clamp(26px,4vw,43px)*var(--scale)); margin-top:10px}
+}

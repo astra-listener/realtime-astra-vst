@@ -6,3 +6,5 @@
 /tools/windows/Installation.cs
 *.dpapi
 *.dpapi.*
+
+/companion/node_modules/

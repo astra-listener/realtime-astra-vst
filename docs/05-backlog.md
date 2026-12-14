@@ -2,6 +2,11 @@
 
 Updated 14 December 2026. Checked items have been implemented or verified as described. Live listening and performance comparisons remain separate. The [current behaviour](../README.md) and [verification report](../VERIFICATION.md) describe what has shipped in the build. Update this list with evidence and release versions as work progresses.
 
+## v0.7 phone and tablet display
+
+- [x] Add opt-in local sharing, QR pairing and a read-only browser display with adjustable text size, theme and focus mode.
+- [ ] Check [real-device pairing, readability and reconnects](../VERIFICATION.md) in Cubase.
+
 ## v0.6 Musical Presence
 
 - [x] Add an optional expressive preset and an event-driven schedule. Move requests forward without duplicating their slots. Show event timing in Debug.
@@ -35,10 +40,6 @@ Updated 14 December 2026. Checked items have been implemented or verified as des
 - [ ] Preserve the polychord from the player's improvisation. Compare simultaneous and successive examples. Include a genuine modulation to B-flat. Evaluate how often the tonal memory misses a change, including during sparse or chromatic playing. Investigate bass motion and longer cadences if needed.
 - [ ] Validate WinHTTP milestones in Live. Compare event-to-comment delays, billing and busy skips across schedules. Verify pause sensitivity, Finish and out-of-order feedback in Cubase. Document any improvement before promoting experiments.
 - [ ] Consider smaller audio payloads, mono, resampling or compression only if measured upload delays warrant the fidelity trade-off. Keep full-quality audio for now.
-
-## Future ideas
-
-- [ ] **Phone and tablet companion display** — show the plug-in’s live feedback on a device propped on the piano’s music stand. The pianist should be able to glance at the latest comment without turning towards the computer or taking their hands off the keys. Explore large, readable text and a connection that shares only feedback with the chosen device.
 
 ## Evidence from Cubase
 

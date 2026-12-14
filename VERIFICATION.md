@@ -1,3 +1,21 @@
+# v0.7 verification · 14 December 2026
+
+The [phone and tablet display](README.md#phone-and-tablet-display) is built into the Windows x64 Release VST3. The workspace bundle matched the MSVC output. The manifest reports 0.7.0 with unchanged effect ID `ABCDEF019182FAEB506E4C6241734C31`. DLL SHA-256 is `f67555c005325c77a43a2aca6c319a8de0484f7a3bb8da3abddd0d780cabc4fc`.
+
+## Automated checks
+
+- Offline and VST3Bus passed five consecutive runs each on Windows and Linux. Offline exercises the local server, filtering and link rotation. The Windows editor check starts sharing on loopback, switches tabs and stops sharing without starting capture.
+- The [browser test](companion/README.md) decoded the generated QR and connected two Chromium pages to a Linux loopback fixture. It used a scripted take with simulated audio, partial text and a quiet turn. It checked rejected requests, current feedback and history, display controls, recovery after a simulated stream error, reload, stop, clear and disconnection. Captures include 390 × 844 phone, 844 × 390 landscape and 1024 × 768 tablet layouts.
+- No paid requests, firewall changes or installation into Cubase were performed.
+
+## Manual checks still needed
+
+1. Install v0.7 in Cubase 12. On trusted Wi-Fi, scan the Companion QR with iPad or iPhone Safari and Android Chrome. Confirm the screen count and check the selected address with VPN or virtual adapters present.
+2. Play in Mock for at least 22 seconds. Compare the text and timestamps against Feedback. Rotate the device, try Focus and both themes, and check readability from the bench. Check for audio dropouts while connecting and disconnecting.
+3. Briefly disconnect Wi-Fi, then reconnect. Wake a sleeping screen and check it catches up. Stop and clear the take. Confirm a fresh take replaces history without rescanning.
+4. Stop sharing, check the old link fails and scan a new code. Close and reopen the editor and reload the project. Confirm sharing stays off.
+5. During an authorised Live session, compare the first visible words on both screens, including Finish and quiet turns. Check that adding a screen leaves the request count unchanged. The earlier musical listening checks below also remain open.
+
 # v0.6 verification · 14 December 2026
 
 Windows x64 Release and Linux each passed Offline and VST3Bus five consecutive times. The Windows bundle matched the workspace copy. The manifest reports 0.6.0 and effect ID `ABCDEF019182FAEB506E4C6241734C31`. DLL SHA-256 is `acc6e4b6af3e5775620b3e92c6d15fab6a0c8cbde3dd5c5cddd756c224e34f54`. The build used Mock transport. No paid requests were made.
