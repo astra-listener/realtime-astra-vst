@@ -1,12 +1,16 @@
 # Astra Listener
 
+> “Any sufficiently advanced technology is indistinguishable from magic.”
+>
+> — Arthur C. Clarke
+
 **An AI musical companion for your DAW.**
 
 Astra Listener is a VST3 plug-in that listens as you play piano and occasionally offers a short written observation. It might pick out an inner voice, notice how you stretch a phrase, or catch two harmonies colliding. You can keep playing without exporting a take, loading a score or asking a question.
 
 **v0.6 · Experimental · Windows x64 · Cubase 12 listening tests pending · Build from source**
 
-[Get started](#get-started-in-cubase) · [Live setup](#start-a-live-session) · [Cost and privacy](#cost-and-privacy) · [Build and test](#build-and-test) · [Roadmap](docs/05-backlog.md)
+[Get started](#get-started-in-cubase) · [Live setup](#start-a-live-session) · [Cost and privacy](#cost-and-privacy) · [Build and test](#build-and-test) · [Roadmap](docs/05-backlog.md) · [Contribute](#contribute)
 
 ![Astra Listener in Mock mode with a large current observation and two earlier comments](docs/screenshots/feedback.png)
 
@@ -27,6 +31,12 @@ Sometimes the most useful observation is about the playing itself.
 > There’s a lovely rhythmic freedom in that quick treble flourish. You let it spill over the bass change without disturbing the pulse underneath.
 
 These are selected moments from development sessions. Astra also gets things wrong. In one take it confidently described a shift to G minor that the pianist confirmed never happened. [Listening notes and test cases](docs/05-backlog.md#evidence-from-cubase)
+
+## What’s new in v0.6
+
+Try **[Musical Presence](docs/screenshots/presence.png)**. Play a phrase, take it somewhere else, then bring it back in another key. Astra looks for the return and listens for how you shape the arrival. A sudden change in the playing can bring the next request forward by up to 2.5 seconds at the preset’s default interval.
+
+The preset turns on [Session memory](docs/04-midi.md#session-memory) and uses 10-second clips. Attentive Companionship remains the default. Cubase now [saves each insert’s settings](#saving-a-cubase-project), including your custom prompt. Capture always starts stopped.
 
 ## How it works
 
@@ -201,6 +211,12 @@ The estimator in `Usage::estimate` assumes USD 8 for ordinary input, 0.40 for ca
 The separate audio-only estimate uses 20 billed tokens/s × USD 8 per million × seconds dispatched, counting overlaps and excluding skips. A 15 s clip is USD 0.0024, or USD 0.864/hour at six per minute. This sanity check assumes dispatched clips were received even if interrupted. It is never added to the usage estimate.
 
 </details>
+
+## Contribute
+
+Musicians can help by sharing a moment Astra caught or missed. [Open an issue](https://github.com/astra-listener/realtime-astra-vst/issues) with your host, plug-in version, preset, timing settings, whether MIDI was routed, what you played and what Astra said. A few bars described in words are enough. Check any screenshots or Debug excerpts for personal details before posting.
+
+Developers can start with the [listening tests and backlog](docs/05-backlog.md). Two useful questions are whether the plug-in mistakes repeated accompaniment for a returning theme and whether early requests make feedback feel more timely. For a pull request, describe the behaviour you changed and include the [offline test results](#build-and-test). Mock works without an API key.
 
 ## Licence
 
