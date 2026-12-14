@@ -1,3 +1,20 @@
+# v0.6 verification · 14 December 2026
+
+Windows x64 Release and Linux each passed Offline and VST3Bus five consecutive times. The Windows bundle matched the workspace copy. The manifest reports 0.6.0 and effect ID `ABCDEF019182FAEB506E4C6241734C31`. DLL SHA-256 is `acc6e4b6af3e5775620b3e92c6d15fab6a0c8cbde3dd5c5cddd756c224e34f54`. The build used Mock transport. No paid requests were made.
+
+## Musical Presence
+
+- In a simulated take with a pause at 11 seconds, the 15-second request moved to 12.5 seconds. There was no duplicate at 15 seconds. The next request landed at 20 seconds. This worked with the first reply complete and with it held pending.
+- A broad MIDI accent at 12 seconds triggered a 12.5-second window end. The same input on Fixed interval waited until 15 seconds. Tests also covered event priority and expiry, changes in activity and intensity, harmonic movement, transposed phrase matching, cooldown and the two-request limit.
+- Windows editor checks covered preset selection, saving and loading its settings and returning to Attentive Companionship. The [Settings capture](docs/screenshots/presence.png) shows the preset in Mock mode.
+
+## Manual checks still needed
+
+1. Close Cubase and replace the complete Astra Listener.vst3 folder with the bundle under `%LOCALAPPDATA%\AstraListener-06-check\build\Listener_artefacts\Release\VST3`. Verify 0.6.0 and recall a v0.5.1 project. Check that its prompt, controls and stopped state survive.
+2. Select Musical Presence and use Mock with aligned piano audio and MIDI. Leave Feedback visible while playing. After Stop, look for Event lines in Debug. Check the measured cue against what actually happened, including false alarms. Quiet turns have no visible response time. Save and reopen the project.
+3. For an optional paid comparison, replay the same MIDI take with the same prompt and controls, switching only Scheduling between Fixed interval and Musical events. Compare wait, upload, event-to-display timing, busy skips, tokens and estimated cost. Screen-record both passes for timing against the actual notes. Fixed interval has no event detector.
+4. Separately compare the listening styles. Check whether the opening semitone shift is acknowledged while fresh, the build into the flying theme feels connected to the arrival, and the G major return is recognised. Count unhelpful pitch names, repeated observations and quiet turns. A trigger cannot establish what the model heard or guarantee a comment.
+
 # v0.5.1 verification · 14 December 2026
 
 Windows x64 Release and Linux each passed Offline and VST3Bus five consecutive times. The Windows bundle matched the workspace copy, with unchanged effect ID `ABCDEF019182FAEB506E4C6241734C31` and DLL SHA-256 `ac4cfc62cc77aecdfbae8b941184ba416d50d3f9a12bd17ba55a0f2974f43909`. No Live requests were made.

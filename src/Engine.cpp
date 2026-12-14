@@ -106,7 +106,7 @@ void Engine::reset() {
     lastEnd=0; available=cooldown={};
     expected=turns=head=filled=0;
     horizon=lastSubmitted=lastSound=pending=0;
-    frozen=0; deferred=false; lastFrame={}; memory={}; structure={};
+    frozen=0; deferred=false; lastFrame={}; memory={}; structure={}; presence={};
     read=write.load();
 }
 S Engine::start(Config config) {
@@ -185,6 +185,7 @@ View Engine::view() {
 
 void Engine::gap(Index next) {
     midiHistory.reset();
+    presence={};
     if (structure) structure.emplace();
     head=filled=0; memory={}; deferred=false; lastSound=0;
     state.notice="Gap at "+S(double(expected)/state.rate,6)+" s. Refill from "+S(double(next)/state.rate,6)+" s";
@@ -210,11 +211,16 @@ void Engine::drain() {
             continue;
         }
         horizon=end;
-        if (overflowSession==generation) state.midiOverflow=true;
+        if (overflowSession==generation && !state.midiOverflow) {
+            state.midiOverflow=true;
+            presence={};
+        }
         const auto window=Index(state.config.window)*state.rate;
         state.elapsed=double(end)/state.rate;
         state.dropped=dropped;
         const auto stride=Index(state.config.interval)*state.rate;
+        const bool adaptive=state.config.schedule==Schedule::presence;
+        const auto advanceLimit=std::min(stride/2,Index(state.rate)*3);
         while (cursor<limit && armed) {
             const auto& f=fifo[cursor++%fifo.size()];
             if (f.session!=generation) continue;
@@ -229,7 +235,11 @@ void Engine::drain() {
                 midiHistory.append(e);
                 if (state.config.analysis || state.config.sessionMemory) memory.add(e,state.rate);
                 if (structure && !state.midiOverflow) structure->add(e,state.rate);
-                if ((e.status&240)==0x90 && e.value) ++state.midiAttacks;
+                if (!e.status) presence={};
+                if ((e.status&240)==0x90 && e.value) {
+                    ++state.midiAttacks;
+                    if (adaptive && !state.midiOverflow) presence.attack(e.value);
+                }
             }
             history[head++]=f.left;
             if (state.channels==2) history[head++]=f.right;
@@ -239,6 +249,22 @@ void Engine::drain() {
             lastFrame=f.stamp;
             if (state.config.schedule==Schedule::phrase && std::max(std::abs(f.left),std::abs(f.right))>0.003f)
                 lastSound=expected;
+            if (adaptive && presence.sample(f.left,f.right,expected,state.rate)) {
+                if (structure && !state.midiOverflow)
+                    presence.suggest(structure->recent(expected,state.rate));
+                // Spend the upcoming grid slot early, then resume the original
+                // grid. Never queue a second job for that same slot.
+                auto cue=presence.current(expected,state.rate);
+                if (cue.kind!=Moment::none && expected<deadline && deadline-expected<=advanceLimit
+                    && expected>=cue.frame+Index(state.rate)/2 && expected-cue.frame<=window
+                    && filled==history.size() && !state.finishing && busy<2 && f.stamp>=cooldown
+                    && horizon<deadline) {
+                    auto grid=deadline;
+                    deadline=expected;
+                    schedule(f.stamp,false,grid-expected);
+                    deadline=grid+stride;
+                }
+            }
             if (expected==deadline) {
                 if (!state.finishing) schedule(filled==history.size() ? f.stamp : Time{});
                 deadline+=stride;
@@ -276,7 +302,7 @@ void Engine::closeCapture() {
     state.finishing=false;
 }
 
-void Engine::schedule(Time stamp,bool ending) {
+void Engine::schedule(Time stamp,bool ending,Index advance) {
     if (state.rows.size()==200) {
         auto old=std::find_if(state.rows.begin(),state.rows.end(),[](const Turn& t){
             return t.result.status!="pending" && t.result.status!="encoding";
@@ -289,7 +315,8 @@ void Engine::schedule(Time stamp,bool ending) {
     t.ending=ending;
     auto first=ending ? deadline-filled/state.channels : deadline-Index(state.config.window)*state.rate;
     t.end=double(deadline)/state.rate; t.start=double(first)/state.rate;
-    bool parallel=state.config.schedule==Schedule::parallel;
+    bool adaptive=state.config.schedule==Schedule::presence;
+    bool parallel=state.config.schedule==Schedule::parallel || adaptive;
     deferred=false;
     auto& status=t.result.status;
     if (stamp==Time{}) status="skipped_gap";
@@ -312,11 +339,22 @@ void Engine::schedule(Time stamp,bool ending) {
             state.midiOverflow|=midi.incomplete;
             midi.incomplete=state.midiOverflow;
         }
+        if (adaptive) {
+            clip.freshSeconds=double(deadline-std::max(first,lastSubmitted))/state.rate;
+            auto cue=presence.current(deadline,state.rate);
+            if (cue.kind!=Moment::none && cue.frame>=first && !midi.incomplete) {
+                t.event=cue.name();
+                t.eventTime=double(cue.frame)/state.rate;
+                clip.focus=t.event+", "+S(t.end-t.eventTime,2)+" s before clip end";
+            }
+            t.advanced=double(advance)/state.rate;
+            presence.submitted(deadline);
+        }
         S context;
         if (!midi.incomplete && (state.config.analysis || state.config.sessionMemory))
             context=memory.describe(deadline,state.rate,state.config.sessionMemory);
         if (!midi.incomplete && structure)
-            context << structure->describe(first,deadline,state.rate);
+            context << structure->describe(first,deadline,state.rate,adaptive?2.5:10.0);
         jobs.push_back({std::move(clip),generation,t.number,stamp,std::move(midi),std::move(context)});
         lastSubmitted=deadline;
         ++busy; ++pending;

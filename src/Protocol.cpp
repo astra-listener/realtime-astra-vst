@@ -34,6 +34,14 @@ std::string encode(const Clip& c) {
             prompt << "\nEarlier observation [" << S(o.start,6) << ", " << S(o.end,6)
                    << "): " << o.text;
     S guidance=c.config.prompt;
+    if (c.config.schedule==Schedule::presence) {
+        if (c.freshSeconds>0)
+            prompt << "\nFocus on the last " << S(c.freshSeconds,2) << " s of new playing. Earlier audio is context.";
+        if (c.focus.isNotEmpty())
+            prompt << "\nPossible recent event (" << c.focus << "). Trust what you hear. Do not repeat this label.";
+        if (!c.ending && c.config.context && !c.recent.empty() && c.end-c.recent.back().end<10)
+            prompt << "\nYou commented recently. Prefer [QUIET] unless something exceptional just happened.";
+    }
     if (c.ending) prompt << "\nThe player has finished. Listen to the ending and offer one brief closing observation if worthwhile.";
     if (c.config.useMidi) {
         if (c.midiEvidence.isEmpty()) {

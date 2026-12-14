@@ -5,6 +5,83 @@
 namespace astra {
 using S=juce::String;
 
+const char* Moment::name() const {
+    switch (kind) {
+        case texture: return "change in activity";
+        case swell: return "surge in intensity";
+        case pause: return "sound falling away";
+        case harmony: return "shift in harmonic colour";
+        case accent: return "broad accent";
+        case theme: return "possible phrase return";
+        default: return "";
+    }
+}
+
+void Presence::attack(int velocity) {
+    ++bin.attacks;
+    bin.velocity+=velocity;
+}
+
+void Presence::suggest(Moment cue) {
+    if (cue.kind!=Moment::none && cue.frame>=sent &&
+        (cue.kind>pending.kind || (cue.kind==pending.kind && cue.frame>pending.frame)))
+        pending=cue;
+}
+
+Moment Presence::current(uint64_t end,int rate) const {
+    return pending.frame<=end && end-pending.frame<=uint64_t(rate)*5/2 ? pending : Moment{};
+}
+
+void Presence::submitted(uint64_t end) {
+    sent=end;
+    pending={};
+}
+
+bool Presence::sample(float left,float right,uint64_t end,int rate) {
+    double level=std::max(std::abs(left),std::abs(right));
+    bin.energy+=level*level;
+    if (++bin.frames<std::max(1,rate/4)) return false;
+    pending=current(end,rate);
+    bin.energy/=bin.frames;
+    if (older.frames && (!lastContrast || end-lastContrast>=uint64_t(rate)*2)) {
+        // Require preceding activity to avoid triggering on first sound.
+        auto before=(older.energy+previous.energy)/2;
+        int count=older.attacks+previous.attacks;
+        Moment::Kind kind=Moment::none;
+        if (older.energy>0.0001 && previous.energy>0.0001 && bin.energy<0.000009)
+            kind=Moment::pause;
+        else if ((before>0.00001 && bin.energy>before*6 && bin.energy>0.0004)
+              || (count>=4 && bin.attacks>=3 &&
+                  bin.velocity/bin.attacks>=(older.velocity+previous.velocity)/count+24))
+            kind=Moment::swell;
+        else if ((count>=2 && bin.attacks>=5 && bin.attacks*2>=count*3)
+              || (count>=10 && bin.attacks<=1))
+            kind=Moment::texture;
+        if (kind!=Moment::none) {
+            // Incoming frames are zero-based. Use the first frame of the
+            // changed bin as the approximate onset.
+            suggest({kind,end-bin.frames});
+            lastContrast=end;
+        }
+    }
+    older=previous;
+    previous=bin;
+    bin={};
+    return true;
+}
+
+Moment SessionMemory::recent(uint64_t end,int rate) {
+    double now=double(end)/rate;
+    if (onset.count && now-onset.top.time>0.055) flush();
+    // A broken chord may settle just before a rest. Check its trailing
+    // window even if the next attack has not yet arrived.
+    if (!attacks.empty() && now-attacks.back().time<0.25) harmony(now);
+    for (auto [cue,kind] : {std::pair{&reprise,Moment::theme}, {&arrival,Moment::accent}, {&change,Moment::harmony}})
+        if (cue->text.isNotEmpty() && now-cue->time<=2.5)
+            return {kind,uint64_t(std::llround(cue->time*rate))};
+    return {};
+}
+
 void SessionMemory::add(PianoEvent e,int rate) {
     if (!e.status) { *this={}; return; }
     if ((e.status&240)!=0x90 || !e.value) return;
@@ -151,13 +228,13 @@ S SessionMemory::trajectory(double end) const {
     return {};
 }
 
-S SessionMemory::describe(uint64_t first,uint64_t end,int rate) {
+S SessionMemory::describe(uint64_t first,uint64_t end,int rate,double cueAge) {
     double now=double(end)/rate;
     if (onset.count && now-onset.top.time>0.055) flush();
     if (!attacks.empty() && now-attacks.back().time<0.25) harmony(now);
     S text;
     for (auto* cue : {&reprise,&arrival,&change}) {
-        if (cue->time>=double(first)/rate && now-cue->time<=10 && cue->text.isNotEmpty())
+        if (cue->time>=double(first)/rate && now-cue->time<=cueAge && cue->text.isNotEmpty())
             text << " " << cue->text;
         cue->text.clear();
     }

@@ -4,7 +4,7 @@
 
 Astra Listener is a VST3 plug-in that listens as you play piano and occasionally offers a short written observation. It might pick out an inner voice, notice how you stretch a phrase, or catch two harmonies colliding. You can keep playing without exporting a take, loading a score or asking a question.
 
-**v0.5.1 · Experimental · Windows x64 · Cubase 12 listening tests pending · Build from source**
+**v0.6 · Experimental · Windows x64 · Cubase 12 listening tests pending · Build from source**
 
 [Get started](#get-started-in-cubase) · [Live setup](#start-a-live-session) · [Cost and privacy](#cost-and-privacy) · [Build and test](#build-and-test) · [Roadmap](docs/05-backlog.md)
 
@@ -114,24 +114,27 @@ try {
 
 The key stays out of your command history. Cubase inherits it when launched, and the script removes it from the shell afterwards. Use a fresh PowerShell session and a trusted host and plug-ins. Other code in the Cubase process can read its environment. Exit Cubase to end its access to the inherited key.
 
-For a short paid test, set **Window** to 12 seconds and **Interval** to 60 seconds, start Live and press **Stop** after the first reply, before 72 seconds of capture. Look for HTTP 200 and usage in Debug. See the [verification report](VERIFICATION.md) for detailed checks.
+For a short paid test, select **Fixed interval**, set **Window** to 12 seconds and **Interval** to 60 seconds, start Live and press **Stop** after the first reply, before 72 seconds of capture. Look for HTTP 200 and usage in Debug. See the [verification report](VERIFICATION.md) for detailed checks.
 
 ## Choose a listening style
 
 | Preset | Musical focus | Window / interval | MIDI |
 | --- | --- | --- | --- |
 | [Attentive Companionship 2.3](src/Protocol.h) · default | Performance, expression and significant harmonic changes | 12 s / 5 s | On |
+| [Musical Presence](docs/screenshots/presence.png) | Expressive impact, the larger arc and fresh musical events | 10 s / 5 s target | On |
 | [Musical Flow 2.4](docs/prompts/2.4-musical-flow.txt) | Texture, pace, rhythmic energy and contrast | 12 s / 5 s | On |
 | Musical friend | Emotional response over a longer passage | 60 s / 30 s | Off |
 | Original | One brief, specific observation | 15 s / 10 s | Off |
 
-Choose a preset while stopped. It replaces your edited prompt, timing and MIDI choice, and enables recent text context. Mode, schedule, Musical detail, Session memory and previous results stay unchanged. Both MIDI analysis options require Use MIDI. Press Start separately.
+Choose a preset while stopped. It replaces your edited prompt, timing and MIDI choice, and enables recent text context. Mode, Musical detail and previous results stay unchanged. Press Start separately.
+
+**Try Musical Presence** for less emphasis on naming notes and chords. The prompt asks for a brief reaction about every 10–15 seconds, leaving space for silence or an exceptional moment. This is guidance, so the actual frequency varies. The preset enables Session memory and the Musical events schedule. Choosing an older preset while Musical events is selected restores Fixed interval and turns Session memory off. You can change these controls independently afterwards. Both MIDI analysis options require Use MIDI.
 
 You can edit the instructions up to 8,192 characters. Longer pastes remain editable with Start disabled. Window and interval each range from 1 to 60 seconds. Both 2.3 and 2.4 mention a five-second interval in the prompt, so update that line if you change the cadence.
 
 ## Limitations and roadmap
 
-**Feedback arrives after the musical event.** A note played just after a capture boundary can wait nearly a full interval before dispatch. Upload and response time come on top of that. One closing bass octave took just over nine seconds to get a comment. The audio itself still passes through unchanged.
+**Feedback arrives after the musical event.** On Fixed interval a note played just after a capture boundary can wait nearly a full interval before dispatch. An early slot in Musical events can leave a longer gap afterwards. Upload and response time come on top of that. One closing bass octave took just over nine seconds to get a comment. The audio itself still passes through unchanged.
 
 **Treat musical claims as suggestions.** A short excerpt can make a passing chord sound like a key change. MIDI helps check pitches, but it cannot tell which hand played a note. The experimental pause detector can also mistake a rest for a phrase ending.
 
@@ -148,6 +151,13 @@ Choose one schedule in Settings. All start with a full window. Live bills reques
 | Fresh after busy | After a busy skip, send the latest window on fresh audio when free. Count the next interval from there. |
 | Phrase pauses | Also allow an early window after half a second below 0.003 peak amplitude following sound, once two thirds of an interval has passed. A five-second interval can reach about 18 requests/min instead of 12. Sustain and room noise affect triggering. |
 | Two in flight | Keep the grid and permit a second request while the first is pending. Skip if both are busy. Each request only sees completed context when scheduled. Comments stay in capture order even if replies arrive out of order. |
+| Musical events | Listen on the regular schedule and bring a slot forward by up to half the interval, capped at three seconds. Up to two requests can overlap. |
+
+Musical events checks changes in audio level and pauses every quarter second. With MIDI it also checks velocity and changes in note activity. Session memory adds local harmonic movement, broad accents and possible returning phrases. An early request needs a full window and at least half a second of playing time after the detected cue. Cues expire after 2.5 seconds. A normal deadline can arrive sooner. Each request highlights the fresh part of the clip and asks for restraint when recent text context includes a comment from the last ten seconds.
+
+For example, a pause at 11 seconds can move the 15-second request to 12.5 seconds. The next regular request stays at 20 seconds. The target remains 12 requests per minute at a five-second interval, though individual minutes may vary. Fewer busy skips can mean more billed requests.
+
+**Debug** shows the local event, its estimated capture time, the wait for clip end, how early the request was scheduled and the estimated time to visible Feedback. This estimate adds processed audio time before clip end to wall time from clip end to display. The cue may be detected after the original musical onset. It cannot establish which event a reply refers to. A quiet or undisplayed reply has no display time.
 
 In **Debug** choose a turn from **All turns** to see the actual MIDI evidence sent for that window. Stop and inspect before clearing or restarting. The last 200 rows stay in memory. To diagnose a slow comment, compare clip end to send, upload completion, headers, first body data, first text and Feedback. Network and Feedback times are offsets from dispatch in seconds. Subtract adjacent offsets to estimate each stage. The upload offset includes connection setup. The WinHTTP milestones cannot isolate server inference from network transit. Feedback records when the editor first assigns the observation to the main text box. Switching back later can inflate it. Mock has no network timings.
 
@@ -178,7 +188,7 @@ The [Responses request](src/Protocol.cpp) uses inline WAV [audio input](https://
 
 C++20 and JUCE provide the VST3 wrapper, stock controls, JSON and base64. WinHTTP uses Windows TLS and asynchronous cancellation without a separate service. Live is Windows-only. The mock replaces only the transport. Neither path opens a device or writes clips to disk.
 
-- The host supplies the float buffers. The callback reads them in place, updates peak and publishes indexed frames into a preallocated two-second SPSC FIFO. A worker maintains a rolling window. Two sleeping request workers share a bounded queue. Only the parallel experiment admits two simultaneous snapshots. The editor checks for new text every 20 ms, refreshes other status approximately every 100 ms and retains up to 200 turns. Workers never access the editor directly.
+- The host supplies the float buffers. The callback reads them in place, updates peak and publishes indexed frames into a preallocated two-second SPSC FIFO. A worker maintains a rolling window. Two sleeping request workers share a bounded queue. Two in flight and Musical events admit two simultaneous snapshots. The editor checks for new text every 20 ms, refreshes other status approximately every 100 ms and retains up to 200 turns. Workers never access the editor directly.
 - Session time counts supplied real-time frames including silence, independent of tempo or transport loops. Bypass pauses capture. Offline processing and re-preparation disarm it. A gap clears history. Scheduled capture requires a full refill. Finish can use the contiguous tail. Late, busy, gap and cooldown skips have separate rows. There is no backlog or retry of the same clip.
 - Rows show mode, session/turn, half-open capture bounds, result, HTTP status, returned model and JSON bytes. Encode time excludes capture. Sent is monotonic wall time since Start. First and done are relative to dispatch. End to first uses the callback timestamp of the block containing the clip end, with block-level precision. First measures arrival of the first text delta (including quiet markers), falling back to completion when only a final answer arrives. A question mark means unavailable.
 - Only successful observations enter context, at most three of up to 500 characters each. Quiet is visible but excluded. Overlap tracks the last successful window even across skips and with text context disabled. No earlier audio is attached separately.

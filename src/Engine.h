@@ -21,6 +21,12 @@ struct Turn {
     NetworkTimes network;
     double displayed=-1;
     bool ending=false;
+    S event;
+    double eventTime=-1, advanced=0;
+    double eventToFeedback() const {
+        if (eventTime<0 || displayed<0 || dispatched==Time{}) return -1;
+        return end-eventTime+seconds(captured,dispatched)+displayed;
+    }
 };
 struct View {
     Config config;
@@ -63,6 +69,7 @@ private:
     MidiHistory midiHistory;
     TonalMemory memory;
     std::optional<SessionMemory> structure;
+    Presence presence;
     std::atomic<Index> frozen{0};
     Time lastFrame{};
     Index lastSubmitted=0, lastSound=0;
@@ -90,7 +97,7 @@ private:
     void cancel();
     void drain();
     void gap(Index);
-    void schedule(Time,bool ending=false);
+    void schedule(Time,bool ending=false,Index advance=0);
     void closeCapture();
     void requests();
     void run(Job&);

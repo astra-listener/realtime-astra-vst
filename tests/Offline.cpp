@@ -286,6 +286,19 @@ static void editorViews() {
     preset->setSelectedId(1,juce::sendNotificationSync);
     CHECK(memory->isEnabled() && midi->getToggleState());
     snapshot("settings");
+    preset->setSelectedId(5,juce::sendNotificationSync);
+    CHECK(memory->getToggleState() && field("prompt")->getText()==musicalPresence);
+    snapshot("presence");
+    juce::MemoryBlock presenceState;
+    r.p.getStateInformation(presenceState);
+    Processor recalled;
+    recalled.setStateInformation(presenceState.getData(),int(presenceState.getSize()));
+    unsigned version;
+    auto prefs=recalled.readSettings(version);
+    CHECK(prefs.preset==5 && prefs.config.schedule==Schedule::presence && prefs.config.sessionMemory);
+    CHECK(prefs.config.interval==5 && prefs.config.window==10 && prefs.config.prompt==musicalPresence);
+    preset->setSelectedId(1,juce::sendNotificationSync);
+    CHECK(!memory->getToggleState() && field("prompt")->getText()==attentive);
     memory->setToggleState(true,juce::sendNotificationSync);
     click("start");
     CHECK(field("latest")->isVisible());
@@ -847,6 +860,7 @@ static void sessionMemory() {
         note(t+15,60+(t/250)%8,68);
     }
     phrase(75000,19);
+    CHECK(m.recent(80000,1000).kind==Moment::theme);
     auto text=m.describe(68000,80000,1000);
     CHECK(text.contains("phrase return") && text.contains("19 semitones") && text.contains("75.0s earlier"));
     CHECK(!text.contains("G major") && !m.describe(73000,85000,1000).contains("phrase return"));
@@ -880,6 +894,7 @@ static void sessionMemory() {
         {11140,72},{11267,95},{11285,52},{11366,76},{11476,55},{11517,71},{11656,96},
         {11674,60},{11767,76},{11848,55},{11894,72}};
     for (auto& pair : opening) note(pair[0],pair[1]);
+    CHECK(m.recent(12000,1000).kind==Moment::harmony);
     text=m.describe(0,12000,1000);
     CHECK(text.contains("C# major to C major") && text.contains("unconfirmed"));
     m={};
@@ -917,6 +932,131 @@ static void sessionMemory() {
     }
 }
 
+static void musicalEvents() {
+    Presence detector;
+    auto bin=[&](int start,float level,int notes=0,int velocity=80) {
+        for (int i=0;i<notes;++i) detector.attack(velocity);
+        for (int i=1;i<=250;++i) detector.sample(level,level,start+i,1000);
+        return detector.current(start+250,1000);
+    };
+    CHECK(bin(0,0.1f,2).kind==Moment::none);
+    CHECK(bin(250,0.1f,2).kind==Moment::none);
+    CHECK(bin(500,0.4f,2).kind==Moment::swell);
+    CHECK(detector.current(3001,1000).kind==Moment::none);
+    detector={};
+    bin(0,0.1f,1); bin(250,0.1f,1);
+    CHECK(bin(500,0.1f,6).kind==Moment::texture);
+    detector.suggest({Moment::theme,610});
+    detector.suggest({Moment::harmony,650});
+    CHECK(detector.current(750,1000).kind==Moment::theme);
+    detector.submitted(750);
+    detector.suggest({Moment::theme,610});
+    CHECK(detector.current(1000,1000).kind==Moment::none);
+
+    // A pause at 11 seconds borrows the 15-second slot. The original grid
+    // resumes at 20 seconds, including when the first reply is still pending.
+    for (bool hold : {false,true}) {
+        std::atomic<bool> release=false;
+        std::atomic<int> calls=0;
+        S second;
+        Rig r(8000,1,[&](auto& config,auto& body,auto& cancel,auto& sink){
+            int index=++calls;
+            if (index==1 && hold) while (!release && !cancel()) std::this_thread::sleep_for(1ms);
+            if (index==2) second=S(body);
+            return astra::send(config,body,cancel,sink);
+        });
+        Config c{5,10,true,false,musicalPresence};
+        c.useMidi=false;
+        c.schedule=Schedule::presence;
+        CHECK(r.e.start(c).isEmpty());
+        r.feed(80000);
+        waitFor([&]{return calls==1;});
+        if (!hold) r.done(1);
+        r.feed(8000);
+        std::vector<float> silent(2000);
+        const float* input=silent.data();
+        auto silence=[&](int quarters){
+            for (int i=0;i<quarters;++i) {
+                r.e.process(&input,2000,false,false);
+                r.drained();
+            }
+        };
+        silence(5);
+        CHECK(r.e.view().rows.size()==1);
+        silence(1);
+        waitFor([&]{auto v=r.e.view();return v.rows.size()==2 && v.rows.back().result.success();});
+        CHECK(calls==2 && r.e.view().pending==hold);
+        release=true;
+        auto v=r.done(2);
+        auto t=v.rows.back();
+        CHECK(t.event=="sound falling away" && t.eventTime==11 && t.advanced==2.5);
+        CHECK(t.start==2.5 && t.end==12.5 && t.eventToFeedback()<0);
+        CHECK(second.contains("Possible recent event") && second.contains("last 2.50 s"));
+        CHECK(second.contains("You commented recently")==!hold);
+        r.e.displayed(t.session,t.number);
+        CHECK(r.e.view().rows.back().eventToFeedback()>=1.5);
+        silence(10);
+        CHECK(r.e.view().rows.size()==2 && calls==2);
+        silence(20);
+        auto next=r.done(3).rows.back();
+        CHECK(next.end==20 && next.advanced==0 && next.event.isEmpty() && calls==3);
+    }
+
+    // A musical event cannot bypass transport cooldown or the worker limit.
+    for (bool limited : {false,true}) {
+        std::atomic<int> calls=0;
+        Rig r(8000,1,[&](auto& config,auto& body,auto& cancel,auto& sink){
+            ++calls;
+            if (!limited) while (!cancel()) std::this_thread::sleep_for(1ms);
+            return astra::send(config,body,cancel,sink);
+        });
+        Config c{2,2};
+        c.useMidi=false;
+        c.schedule=Schedule::presence;
+        if (limited) c.mock=Mock::limited;
+        CHECK(r.e.start(c).isEmpty());
+        r.feed(16000);
+        if (limited) CHECK(r.done(1).rows.back().result.cooldown>0);
+        else waitFor([&]{return calls==1;});
+        std::vector<float> silence(8000);
+        const float* input=silence.data();
+        r.e.process(&input,8000,false,false);
+        r.drained();
+        if (limited) CHECK(r.e.view().rows.size()==1);
+        else waitFor([&]{return calls==2;});
+        r.feed(8000);
+        CHECK(r.e.view().rows.back().result.status==(limited?"skipped_cooldown":"pending"));
+        r.feed(16000);
+        CHECK(r.e.view().rows.back().result.status==(limited?"skipped_cooldown":"skipped_busy"));
+        CHECK(calls==(limited?1:2));
+        r.e.stop();
+    }
+
+    // MIDI-only accent against unchanged audio. Confirm that an existing
+    // schedule with identical inputs never pulls a request forward.
+    for (auto schedule : {Schedule::presence,Schedule::fixed}) {
+        Rig r(8000,1);
+        Config c{5,10};
+        c.schedule=schedule;
+        c.sessionMemory=true;
+        CHECK(r.e.start(c).isEmpty());
+        r.feed(80000); r.done(1);
+        r.midi.addEvent(juce::MidiMessage::noteOn(1,60,juce::uint8(80)),0);
+        r.feed(16000);
+        for (int n : {36,60,64,67,72})
+            r.midi.addEvent(juce::MidiMessage::noteOn(1,n,juce::uint8(110)),0);
+        r.feed(4000);
+        if (schedule==Schedule::fixed) {
+            CHECK(r.e.view().rows.size()==1);
+            r.feed(20000);
+        }
+        auto t=r.done(2).rows.back();
+        CHECK(t.end==(schedule==Schedule::fixed ? 15 : 12.5));
+        CHECK(t.event.isNotEmpty()==(schedule==Schedule::presence));
+        if (schedule==Schedule::presence) CHECK(t.event=="broad accent" && t.eventTime==12);
+    }
+}
+
 int main(int argc,char** argv) {
     try {
         if (argc==2 && S(argv[1])=="--benchmark") { benchmark(); return 0; }
@@ -924,7 +1064,7 @@ int main(int argc,char** argv) {
        #if JUCE_WINDOWS
         editorViews();
        #endif
-        sessionMemory();
+        musicalEvents(); sessionMemory();
         endingAndPrompts(); timingModes(); performance();
         encodingEdges();
         repeatedChords(); musicalEvidence(); midiWindows(); std::cout<<"MIDI pass\n";

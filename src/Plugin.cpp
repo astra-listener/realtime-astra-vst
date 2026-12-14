@@ -36,7 +36,7 @@ void Processor::editSettings(const Settings& next,unsigned version) {
 
 namespace {
 // Stable IDs in the saved format. Append new choices rather than renumbering.
-enum Preset { custom=0, baseline=1, friendMode=2, original=3, flowMode=4 };
+enum Preset { custom=0, baseline=1, friendMode=2, original=3, flowMode=4, presenceMode=5 };
 constexpr int stateTag=0x01545341; // AST + format version 1, little endian
 constexpr int liveFlag=1, contextFlag=2, midiFlag=4, detailFlag=8, memoryFlag=16;
 
@@ -49,8 +49,8 @@ Processor::Settings decodeSettings(const void* data,int size) {
     auto byte=[&]{ return int(uint8_t(in.readByte())); };
     int preset=byte(), interval=byte(), window=byte(), scenario=byte(), schedule=byte(), flags=byte();
     int length=in.readInt();
-    if (preset>flowMode || interval<1 || interval>60 || window<1 || window>60
-        || scenario>int(Mock::broken) || schedule>int(Schedule::parallel)
+    if (preset>presenceMode || interval<1 || interval>60 || window<1 || window>60
+        || scenario>int(Mock::broken) || schedule>int(Schedule::presence)
         || flags>31 || length!=size-14) return {};
     auto* text=static_cast<const char*>(data)+14;
     if (!juce::CharPointer_UTF8::isValidString(text,length)) return {};
@@ -117,6 +117,11 @@ static S consoleText(const View& v,Index selected) {
         if (r.text.isNotEmpty()) text << "    " << r.text;
         text << "\n";
         if (r.status.startsWith("skipped")) continue;
+        if (t.event.isNotEmpty())
+            text << "Event " << t.event << " at " << number(t.eventTime)
+                 << " s   to clip end " << number(t.end-t.eventTime)
+                 << " s   early by " << number(t.advanced)
+                 << " s   est. event to Feedback " << number(t.eventToFeedback()) << " s\n";
         if (t.midiSummary.isNotEmpty()) text << t.midiSummary << "\n";
         if (selected && t.evidence.isNotEmpty()) text << t.evidence << "\n";
         auto offset=[&](Time point){ return point==Time{} ? S("?") : number(seconds(t.dispatched,point)); };
@@ -260,8 +265,11 @@ public:
         addAndMakeVisible(preset);
         preset.setComponentID("preset");
         preset.addItem("Attentive Companionship",baseline);
+        preset.addItem("Musical Presence",presenceMode);
         preset.addItem("Musical Flow 2.4",flowMode);
-        scheduling.addItemList({"Fixed interval","Fresh after busy","Phrase pauses","Two in flight"},1);
+        scheduling.addItemList({"Fixed interval","Fresh after busy","Phrase pauses","Two in flight","Musical events"},1);
+        scheduling.setTooltip("Musical events can bring a request forward and allow two in flight. "
+                              "Use MIDI and Session memory for phrase returns and harmonic shifts.");
         scheduling.setComponentID("scheduling");
         inspect.setComponentID("inspect");
         inspect.onChange=[this]{ refresh(); };
@@ -274,7 +282,12 @@ public:
         preset.setTextWhenNothingSelected("Custom");
         preset.onChange=[this]{
             if (auto id=preset.getSelectedId()) {
-                applyControls(id,presetConfig(id));
+                const auto config=presetConfig(id);
+                if (id==presenceMode || scheduling.getSelectedId()==int(Schedule::presence)+1) {
+                    scheduling.setSelectedId(int(config.schedule)+1,juce::dontSendNotification);
+                    sessionMemory.setToggleState(config.sessionMemory,juce::dontSendNotification);
+                }
+                applyControls(id,config);
                 changed();
             }
         };
@@ -394,7 +407,8 @@ public:
         if (id) {
             const auto base=presetConfig(id);
             if (c.interval!=base.interval || c.window!=base.window || c.context!=base.context
-                || c.useMidi!=base.useMidi || c.prompt!=base.prompt) id=custom;
+                || c.useMidi!=base.useMidi || c.prompt!=base.prompt
+                || (id==presenceMode && (!c.sessionMemory || c.schedule!=Schedule::presence))) id=custom;
         }
         return {c,id};
     }
@@ -412,6 +426,12 @@ public:
     }
 
     static Config presetConfig(int id) {
+        if (id==presenceMode) {
+            Config c{5,10,true,false,musicalPresence};
+            c.sessionMemory=true;
+            c.schedule=Schedule::presence;
+            return c;
+        }
         if (id==flowMode) { Config c; c.prompt=musicalFlow; return c; }
         if (id==friendMode) return {30,60,true,false,musicalFriend,Mock::success,false};
         if (id==original) return {10,15,true,false,instructions,Mock::success,false};
@@ -525,7 +545,8 @@ public:
         sessionMemory.setEnabled(!v.running && useMidi.getToggleState());
         int n=int(interval.getValue()), w=int(window.getValue());
         bool variable=scheduling.getSelectedId()==3;
-        label(summary,S(w)+(variable?" s / target ":" s clips every ")+S(n)+" s");
+        bool adaptive=scheduling.getSelectedId()==int(Schedule::presence)+1;
+        label(summary,S(w)+((variable || adaptive)?" s / target ":" s clips every ")+S(n)+" s");
         if (v.inputNotes!=meterCount) { meterCount=v.inputNotes; lastNote=Clock::now(); }
         bool active=v.lastPitch>=0 && seconds(lastNote,Clock::now())<1.5;
         bool midi=useMidi.getToggleState();
@@ -574,6 +595,9 @@ public:
             label(cadence,"Pause after sound can trigger early. Up to "+S(90./n,1)+" requests/min. Live charges may increase.");
         if (page==Page::settings && scheduling.getSelectedId()==4)
             label(cadence,"Two simultaneous requests allowed. Fewer busy skips may increase Live charges.");
+        if (page==Page::settings && adaptive)
+            label(cadence,"Musical events can advance a slot by up to "+S(std::min(3.,n*0.5),1)
+                  +" s. Two in flight. Target "+S(60./n,1)+" requests/min.");
         if (page!=Page::debug) return;
         label(info,S(!v.running?"Stopped":v.fill<1?"Filling":"Capturing")+"   |   "+S(v.rate)+" Hz    "
               +S(v.channels)+" in / "+S(v.channels)+" out    Peak "+S(v.peak,4)

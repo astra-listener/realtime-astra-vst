@@ -2,12 +2,39 @@
 #include "Midi.h"
 
 namespace astra {
-// Owned by the capture consumer. Times in seconds on the processed-frame clock.
+// Frame on the processed audio clock. The capture consumer owns all cues.
+struct Moment {
+    // Ordered by priority when several things happen together.
+    enum Kind { none, texture, swell, pause, harmony, accent, theme };
+    Kind kind=none;
+    uint64_t frame=0;
+    const char* name() const;
+};
+
+// The capture worker measures quarter-second bins. Keep only the best recent
+// cue until a request consumes it, never a backlog of old musical moments.
+class Presence {
+public:
+    void attack(int velocity);
+    bool sample(float left,float right,uint64_t end,int rate);
+    void suggest(Moment);
+    Moment current(uint64_t end,int rate) const;
+    void submitted(uint64_t end);
+private:
+    struct Bin {
+        double energy=0;
+        int attacks=0, velocity=0, frames=0;
+    } bin, previous, older;
+    Moment pending;
+    uint64_t sent=0, lastContrast=0;
+};
+
 // Read each attack once, irrespective of request overlap or completion order.
 class SessionMemory {
 public:
     void add(PianoEvent,int rate);
-    juce::String describe(uint64_t first,uint64_t end,int rate);
+    Moment recent(uint64_t end,int rate);
+    juce::String describe(uint64_t first,uint64_t end,int rate,double cueAge=10);
 private:
     struct Note { double time; int pitch, velocity; };
     struct Pattern {

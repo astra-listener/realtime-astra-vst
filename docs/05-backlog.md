@@ -2,6 +2,11 @@
 
 Updated 14 December 2026. Checked items have been implemented or verified as described. Live listening and performance comparisons remain separate. The [current behaviour](../README.md) and [verification report](../VERIFICATION.md) describe what has shipped in the build. Update this list with evidence and release versions as work progresses.
 
+## v0.6 Musical Presence
+
+- [x] Add an optional expressive preset and an event-driven schedule. Move requests forward without duplicating their slots. Show event timing in Debug.
+- [ ] Compare the same take under fixed and adaptive schedules. Check timeliness, silence, precise harmonic claims and cost against the [manual listening checks](../VERIFICATION.md).
+
 ## v0.5 session memory
 
 - [x] Add optional phrase matching across transpositions, local harmonic movement, tonal history and intensity comparisons. Keep the default prompts, schedule and audio payload unchanged.
