@@ -109,7 +109,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
     juce::Slider interval,window;
     juce::ToggleButton context{"Recent text context"},useMidi{"Use MIDI"};
     Label midiStatus,scheduleLabel;
-    juce::ToggleButton analysis{"Musical detail"};
+    juce::ToggleButton analysis{"Musical detail"},sessionMemory{"Session memory"};
     juce::ComboBox scheduling,inspect;
     Index inspectSession=0, inspectLast=0;
     Index meterCount=0, lastRevision=0;
@@ -124,9 +124,9 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
     juce::TooltipWindow tooltips{this,500};
     S error;
     float meter=0, progress=0;
-    std::array<Component*,10> fields{&analysis,&scheduling,&useMidi,&mode,&scenario,&interval,&window,&context,&prompt,&preset};
+    std::array<Component*,11> fields{&sessionMemory,&analysis,&scheduling,&useMidi,&mode,&scenario,&interval,&window,&context,&prompt,&preset};
     std::array<Component*,4> reading{&latestLabel,&latest,&earlierLabel,&earlier};
-    std::array<Component*,13> options{&scheduleLabel,&analysis,&scheduling,&scenario,&scenarioLabel,&interval,&intervalLabel,&window,
+    std::array<Component*,14> options{&sessionMemory,&scheduleLabel,&analysis,&scheduling,&scenario,&scenarioLabel,&interval,&intervalLabel,&window,
                                       &windowLabel,&context,&prompt,&instructionsLabel,&cadence};
     std::array<Component*,6> diagnostics{&inspect,&info,&capture,&request,&message,&console};
     static void label(Label& l,const S& s) { l.setText(s,juce::dontSendNotification); }
@@ -166,6 +166,9 @@ public:
         inspect.setComponentID("inspect");
         inspect.onChange=[this]{ refresh(); };
         analysis.setComponentID("analysis");
+        sessionMemory.setComponentID("memory");
+        sessionMemory.setTooltip("Requires Use MIDI. Look for returning phrases, builds and harmonic shifts "
+                                 "across this take. Resets on Stop. Adds text to Live requests.");
         preset.addItem("Musical friend",friendMode);
         preset.addItem("Original",original);
         preset.setTextWhenNothingSelected("Custom");
@@ -246,6 +249,7 @@ public:
                           mode.getSelectedId()==2,prompt.getText(),Mock(scenario.getSelectedId()-1)};
             config.useMidi=useMidi.getToggleState();
             config.schedule=Schedule(scheduling.getSelectedId()-1);
+            config.sessionMemory=sessionMemory.getToggleState() && config.useMidi;
             config.analysis=analysis.getToggleState() && config.useMidi;
             error=owner.engine.start(config);
             if (error.isEmpty() && page==Page::settings) select(Page::feedback);
@@ -261,6 +265,7 @@ public:
         mode.setSelectedId(1,juce::dontSendNotification);
         scenario.setSelectedId(1,juce::dontSendNotification);
         scheduling.setSelectedId(1,juce::dontSendNotification);
+        sessionMemory.setToggleState(false,juce::dontSendNotification);
         analysis.setToggleState(false,juce::dontSendNotification);
         applyPreset(baseline);
     }
@@ -312,7 +317,8 @@ public:
         windowLabel.setBounds(252,170,75,30); window.setBounds(330,170,123,30);
         context.setBounds(468,170,188,30); analysis.setBounds(661,170,155,30);
         cadence.setBounds(40,206,764,26);
-        instructionsLabel.setBounds(40,246,750,24); prompt.setBounds(44,279,772,195);
+        sessionMemory.setBounds(661,243,155,30);
+        instructionsLabel.setBounds(40,246,590,24); prompt.setBounds(44,279,772,195);
         scenarioLabel.setBounds(40,499,130,32); scenario.setBounds(175,499,175,32);
         scheduleLabel.setBounds(486,499,102,32);
         scheduling.setBounds(593,499,223,32);
@@ -374,6 +380,7 @@ public:
         instructionsLabel.setColour(Label::textColourId,over?amber:mint);
         start.setEnabled(!over && !prompt.getText().trim().isEmpty());
         analysis.setEnabled(!v.running && useMidi.getToggleState());
+        sessionMemory.setEnabled(!v.running && useMidi.getToggleState());
         int n=int(interval.getValue()), w=int(window.getValue());
         if (auto id=preset.getSelectedId()) {
             const auto c=presetConfig(id);

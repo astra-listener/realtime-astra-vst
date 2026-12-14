@@ -1,3 +1,27 @@
+# v0.5 verification · 14 December 2026
+
+Windows x64 Release and Linux passed both CTest targets, Offline and VST3Bus. Both Linux tests also passed five consecutive runs. The Windows bundle in `%LOCALAPPDATA%\AstraListener-05-check\build\Listener_artefacts\Release\VST3` matched the workspace copy. The manifest reports 0.5.0 with the unchanged effect ID `ABCDEF019182FAEB506E4C6241734C31`. Windows DLL SHA-256 is `36db05baeee32bf7b7686b872b346264dc577d3cf778dfe14edde92cf38e3b2a`. No Live requests were made.
+
+## Session memory
+
+The offline tests use MIDI and Mock transport. They check the evidence and outgoing request. They cannot predict whether a listener will mention the right moment or how the response will feel.
+
+- A short sequence of attacks from the opening produced a C# major to C major local triad shift with the change of key explicitly unconfirmed.
+- A synthetic six-second build with a broad accent after a gap and a separate 30-second increase in velocity produced intensity clues.
+- A synthetic seven-note phrase returned after 75 seconds up a fifth. Another test moved it up a fifth plus an octave, with different accompaniment, timing and intervening music. Both matched. Tests also cover continuous loops, scales, altered rhythm, overlapping requests, bypass resets, MIDI disabled and the default setting.
+- The Windows editor test checks the tooltip, disabled states and passing the setting to a session. See [MIDI settings](docs/04-midi.md#session-memory) for the limits of the analysis.
+
+## Outstanding Cubase listening checks
+
+Close Cubase and replace the complete plug-in bundle. Verify the displayed version in Plug-in Manager. Route aligned piano audio and MIDI. Choose Attentive Companionship, Fixed interval, 12-second windows every five seconds. Keep Musical detail unchanged across passes. Enable Session memory for the second pass only.
+
+Use Mock first and select individual turns in Debug. Compare the same performance in Live only if you consent to uploading the excerpts and MIDI summaries and paying for requests. The following E.T. markers are reference video times. Capture time can differ. Keep the expected results out of the prompt.
+
+1. At the opening, check whether the expressive semitone descent comes through alongside the two-against-three texture. A local chord change is useful even when the key estimate stays uncertain.
+2. At 02:05–02:11, check whether the tension and release into the flying theme are heard as a single musical gesture. Check for a broad accent or a change in intensity in Debug.
+3. At 03:20–03:26, listen for the improvised transition and the theme returning in G major. Allow the next several notes for a possible phrase match. Verify the interval and rhythm against the earlier statement. A transposition by itself cannot establish G major.
+4. Check that a repeating accompaniment does not trigger persistent theme claims. Compare quiet turns, repeated comments, feedback latency and input tokens. Stop and restart to verify that the previous take does not carry over.
+
 # v0.4 verification · 13 December 2026
 
 Windows x64 Release, VS 2022 MSVC, JUCE 8.0.8. The bundle at `%LOCALAPPDATA%\AstraListener-04-check\build\Listener_artefacts\Release\VST3\Astra Listener.vst3` matched the workspace build byte for byte. The manifest reports 0.4.0 and the unchanged ID `ABCDEF019182FAEB506E4C6241734C31`. The original DLL SHA-256 was `ac9d935db12d2ca994d2701cce6d3176fb6216c98063e6672c9c4475174f8497`. Installation remains manual.

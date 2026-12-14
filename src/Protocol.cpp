@@ -45,6 +45,11 @@ std::string encode(const Clip& c) {
                      << "Key, triad and rhythm estimates are hypotheses. Never infer a key from one chord. Only name a modulation with sustained evidence of a new tonic. "
                      << "Omit exact claims when evidence is uncertain or conflicts with the audio. "
                      << "Prefer current evidence over previous comments. Do not quote timestamps or MIDI data.";
+            if (c.config.sessionMemory)
+                guidance << "\nListen for the larger arc. Prioritise a convincing theme return, climactic arrival or modulation, "
+                         << "then a build, release or change of character. Connect how the player shaped it to its emotional effect. "
+                         << "Session clues are tentative. A matching figure may be accompaniment. Transposition alone cannot establish a key. "
+                         << "When unsure, stay with a fresh performance detail or remain quiet.";
         }
     }
     // Serialize all variable text with JUCE. The audio URL is the final

@@ -1,6 +1,11 @@
 # Listening tests and development backlog
 
-Updated 13 December 2026. Checked items have been implemented or verified as described. Live listening and performance comparisons remain separate. The [current behaviour](../README.md) and [verification report](../VERIFICATION.md) describe what has shipped in the build. Update this list with evidence and release versions as work progresses.
+Updated 14 December 2026. Checked items have been implemented or verified as described. Live listening and performance comparisons remain separate. The [current behaviour](../README.md) and [verification report](../VERIFICATION.md) describe what has shipped in the build. Update this list with evidence and release versions as work progresses.
+
+## v0.5 session memory
+
+- [x] Add optional phrase matching across transpositions, local harmonic movement, tonal history and intensity comparisons. Keep the default prompts, schedule and audio payload unchanged.
+- [ ] Compare the same take with memory off and on. Check for missed returns, accompaniment mistaken for a theme, false modulations, repetitive feedback, input costs and latency. See the [listening checks](../VERIFICATION.md).
 
 ## Working baseline
 

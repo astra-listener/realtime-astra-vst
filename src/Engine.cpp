@@ -106,7 +106,7 @@ void Engine::reset() {
     lastEnd=0; available=cooldown={};
     expected=turns=head=filled=0;
     horizon=lastSubmitted=lastSound=pending=0;
-    frozen=0; deferred=false; lastFrame={}; memory={};
+    frozen=0; deferred=false; lastFrame={}; memory={}; structure={};
     read=write.load();
 }
 S Engine::start(Config config) {
@@ -124,6 +124,8 @@ S Engine::start(Config config) {
        #endif
     }
     reset();
+    config.sessionMemory=config.sessionMemory && config.useMidi;
+    if (config.sessionMemory) structure.emplace();
     state.config=config;
     deadline=Index(config.window)*state.rate;
     history.resize(deadline*state.channels);
@@ -146,6 +148,10 @@ void Engine::displayed(Index session,Index number) {
             t.displayed=seconds(t.dispatched,Clock::now());
 }
 void Engine::cancel() {
+    if (!armed && structure) {
+        structure.reset();
+        memory={};
+    }
     state.finishing=false;
     if (!state.pending) return;
     for (auto& t : state.rows)
@@ -179,6 +185,7 @@ View Engine::view() {
 
 void Engine::gap(Index next) {
     midiHistory.reset();
+    if (structure) structure.emplace();
     head=filled=0; memory={}; deferred=false; lastSound=0;
     state.notice="Gap at "+S(double(expected)/state.rate,6)+" s. Refill from "+S(double(next)/state.rate,6)+" s";
     while (deadline<=next) {
@@ -220,7 +227,8 @@ void Engine::drain() {
                 ++mc;
                 if (e.frame!=f.pos) continue;
                 midiHistory.append(e);
-                if (state.config.analysis) memory.add(e,state.rate);
+                if (state.config.analysis || state.config.sessionMemory) memory.add(e,state.rate);
+                if (structure && !state.midiOverflow) structure->add(e,state.rate);
                 if ((e.status&240)==0x90 && e.value) ++state.midiAttacks;
             }
             history[head++]=f.left;
@@ -304,7 +312,12 @@ void Engine::schedule(Time stamp,bool ending) {
             state.midiOverflow|=midi.incomplete;
             midi.incomplete=state.midiOverflow;
         }
-        jobs.push_back({std::move(clip),generation,t.number,stamp,std::move(midi),state.config.analysis ? memory.describe(deadline,state.rate) : S{}});
+        S context;
+        if (!midi.incomplete && (state.config.analysis || state.config.sessionMemory))
+            context=memory.describe(deadline,state.rate,state.config.sessionMemory);
+        if (!midi.incomplete && structure)
+            context << structure->describe(first,deadline,state.rate);
+        jobs.push_back({std::move(clip),generation,t.number,stamp,std::move(midi),std::move(context)});
         lastSubmitted=deadline;
         ++busy; ++pending;
         state.pending=true;
@@ -348,8 +361,10 @@ void Engine::run(Job& j) {
     auto begin=Clock::now();
     if (j.clip.config.useMidi) {
         auto report=analyseMidi(j.midi,j.clip.rate);
-        if (j.clip.config.analysis && report.evidence.isNotEmpty()) {
-            report.evidence << j.tonal << describeTexture(j.midi,j.clip.rate,j.clip.samples.size()/j.clip.channels);
+        if (report.evidence.isNotEmpty()) {
+            report.evidence << j.musicalContext;
+            if (j.clip.config.analysis)
+                report.evidence << describeTexture(j.midi,j.clip.rate,j.clip.samples.size()/j.clip.channels);
         }
         j.clip.midiEvidence=report.evidence;
         std::lock_guard lock(mutex);

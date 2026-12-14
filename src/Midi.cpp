@@ -242,6 +242,10 @@ void TonalMemory::advance(uint64_t frame,int rate) {
     auto key=analyseMidi(span,rate).key;
     if (key=="uncertain") key.clear();
     if (key.isNotEmpty() && (key==candidate || key==established)) {
+        if (centres.empty() || centres.back()!=key) {
+            centres.push_back(key);
+            if (centres.size()>4) centres.pop_front();
+        }
         established=key;
         confirmed=span.first+length;
     }
@@ -256,10 +260,16 @@ void TonalMemory::add(PianoEvent e,int rate) {
     if (span.events.size()<4096) span.events.push_back(e);
     else span.incomplete=true;
 }
-S TonalMemory::describe(uint64_t end,int rate) {
+S TonalMemory::describe(uint64_t end,int rate,bool journey) {
     advance(end,rate);
-    if (established.isEmpty()) return {};
-    S text="\nEarlier tonal evidence across separate spans: "+established;
+    S text;
+    if (journey && centres.size()>1) {
+        text << "\nEarlier possible centres in order (historical only)";
+        for (auto& centre : centres) text << " / " << centre;
+        text << ".";
+    }
+    if (established.isEmpty()) return text;
+    text << "\nEarlier tonal evidence across separate spans: " << established;
     if (candidate!=established) text << " (current centre unconfirmed)";
     text << ". Local chords can differ. MIDI spellings are provisional.";
     // A key signature gives spelling context without respelling every chromatic

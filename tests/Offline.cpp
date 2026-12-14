@@ -276,10 +276,21 @@ static void editorViews() {
     checkTip("midi","routed MIDI track");
     checkTip("context","three recent comments");
     checkTip("analysis","Requires Use MIDI");
+    checkTip("memory","Requires Use MIDI");
+    auto* memory=dynamic_cast<juce::ToggleButton*>(editor->findChildWithID("memory"));
+    CHECK(!memory->getToggleState() && memory->isEnabled());
+    midi->setToggleState(false,juce::sendNotificationSync);
+    CHECK(!memory->isEnabled());
+    auto* preset=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("preset"));
+    CHECK(preset);
+    preset->setSelectedId(1,juce::sendNotificationSync);
+    CHECK(memory->isEnabled() && midi->getToggleState());
     snapshot("settings");
+    memory->setToggleState(true,juce::sendNotificationSync);
     click("start");
     CHECK(field("latest")->isVisible());
     CHECK(r.e.view().config.useMidi && !midi->isEnabled());
+    CHECK(r.e.view().config.sessionMemory && !memory->isEnabled());
     for (int i=1;i<=4;++i) {
         for (int pitch : {62,66,69}) r.midi.addEvent(juce::MidiMessage::noteOn(1,pitch,juce::uint8(90)),0);
         r.feed(44100*(i==1 ? 12 : 5));
@@ -696,6 +707,7 @@ static void performance() {
     CHECK(span(18000,58).contains("C major"));
     CHECK(span(24000,58).contains("Bb major"));
     CHECK(m.describe(30000,1000).contains("Bb Eb"));
+    CHECK(m.describe(30000,1000,true).contains("C major / Bb major"));
     CHECK(m.describe(72000,1000).isEmpty());
     w.events={{0,0xb0,64,127},{100,0x90,60,70},{200,0x80,60,0},{300,0x90,64,60},
               {400,0x80,64,0},{750,0xb0,64,0}};
@@ -714,6 +726,100 @@ static void performance() {
     CHECK(r.e.view().rows.empty());
 }
 
+static void sessionMemory() {
+    SessionMemory m;
+    auto note=[&](int ms,int key,int velocity=90) {
+        m.add({uint64_t(ms),0x90,uint8_t(key),uint8_t(velocity)},1000);
+    };
+    // Synthetic melody, revoiced over new accompaniment in another register.
+    auto phrase=[&](int start,int shift,bool altered=false) {
+        int pitches[]={72,76,79,77,81,74,76};
+        int times[]={0,400,650,1000,1600,2000,2400};
+        for (int i=0;i<7;++i) {
+            int t=start+(altered ? 400*i : shift ? times[i]*12/10+i%2*22 : times[i]);
+            note(t,shift ? 43+i : 36,62);
+            note(t+12,pitches[i]+shift,103);
+            if (shift) note(t+140,51+i,55);
+        }
+    };
+    phrase(0,0);
+    CHECK(!m.describe(0,3000,1000).contains("phrase return"));
+    CHECK(!m.describe(0,5000,1000).contains("phrase return"));
+    for (int t=4000;t<74000;t+=250) {
+        note(t,36+t%5,60);
+        note(t+15,60+(t/250)%8,68);
+    }
+    phrase(75000,19);
+    auto text=m.describe(68000,80000,1000);
+    CHECK(text.contains("phrase return") && text.contains("19 semitones") && text.contains("75.0s earlier"));
+    CHECK(!text.contains("G major") && !m.describe(73000,85000,1000).contains("phrase return"));
+    m={};
+    phrase(0,0);
+    phrase(75000,7);
+    CHECK(m.describe(68000,80000,1000).contains("7 semitones"));
+    m={};
+    phrase(0,0);
+    phrase(75000,7,true);
+    CHECK(!m.describe(68000,80000,1000).contains("phrase return"));
+    m={};
+    phrase(0,0);
+    m.add({5000,0,0,0},1000);
+    phrase(75000,7);
+    CHECK(!m.describe(68000,80000,1000).contains("phrase return"));
+    m={};
+    for (int t=0;t<60000;t+=3000) phrase(t,0);
+    CHECK(!m.describe(48000,60000,1000).contains("phrase return"));
+    m={};
+    for (int t : {0,75000})
+        for (int i=0;i<8;++i) note(t+300*i,60+i);
+    CHECK(!m.describe(68000,80000,1000).contains("phrase return"));
+
+    // Broken triads with intervening passing tones, no cadence required.
+    m={};
+    int opening[][2]={{8835,49},{8841,104},{8980,44},{8980,85},{9108,80},{9253,103},{9253,37},
+        {9375,85},{9468,44},{9526,79},{9660,101},{9671,49},{9764,80},{9880,53},{9903,77},
+        {10043,99},{10054,56},{10182,80},{10252,53},{10310,73},{10461,97},{10484,49},
+        {10600,80},{10664,37},{10704,73},{10873,96},{10890,40},{11018,76},{11093,48},
+        {11140,72},{11267,95},{11285,52},{11366,76},{11476,55},{11517,71},{11656,96},
+        {11674,60},{11767,76},{11848,55},{11894,72}};
+    for (auto& pair : opening) note(pair[0],pair[1]);
+    text=m.describe(0,12000,1000);
+    CHECK(text.contains("C# major to C major") && text.contains("unconfirmed"));
+    m={};
+    for (int t=0;t<30000;t+=250) note(t,55+t%7,42+t/500);
+    CHECK(m.describe(18000,30000,1000).contains("Last 30s"));
+    m={};
+    for (int t=0;t<5700;t+=200) note(t,60,45+t/100);
+    for (int key : {36,96,52,88,84,91,43}) note(6000,key,115);
+    text=m.describe(0,6300,1000);
+    CHECK(text.contains("Broad accent") && text.contains("Last 6s"));
+    CHECK(!m.describe(0,6800,1000).contains("Broad accent"));
+    CHECK(m.describe(48000,60000,1000).isEmpty());
+
+    // Verify the actual request and Debug snapshot, independent of Musical detail.
+    S sent;
+    Rig r(8000,1,[&](const Config& c,const std::string& body,const Cancel& cancel,const Sink& sink) {
+        sent=S(body);
+        return astra::send(c,body,cancel,sink);
+    });
+    Config c{1,1};
+    CHECK(!c.sessionMemory);
+    for (int mode : {0,1,2}) {
+        c.useMidi=mode!=2;
+        c.sessionMemory=mode!=0;
+        CHECK(r.e.start(c).isEmpty());
+        auto put=[&](int key) { r.midi.addEvent(juce::MidiMessage::noteOn(1,key,juce::uint8(105)),0); };
+        put(60); r.feed(4000);
+        for (int key : {36,60,64,67}) put(key);
+        r.feed(4000);
+        auto v=r.done(1);
+        CHECK(v.rows.front().evidence.contains("Broad accent")==(mode==1));
+        CHECK(sent.contains("Broad accent")==(mode==1));
+        CHECK(sent.contains("larger arc")==(mode==1));
+        r.e.stop();
+    }
+}
+
 int main(int argc,char** argv) {
     try {
         if (argc==2 && S(argv[1])=="--benchmark") { benchmark(); return 0; }
@@ -721,6 +827,7 @@ int main(int argc,char** argv) {
        #if JUCE_WINDOWS
         editorViews();
        #endif
+        sessionMemory();
         endingAndPrompts(); timingModes(); performance();
         encodingEdges();
         repeatedChords(); musicalEvidence(); midiWindows(); std::cout<<"MIDI pass\n";

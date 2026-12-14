@@ -55,7 +55,7 @@ struct Config {
     Mock mock=Mock::success;
     bool useMidi=true;
     Schedule schedule=Schedule::fixed;
-    bool analysis=false;
+    bool analysis=false, sessionMemory=false;
 };
 struct Observation { double start, end; S text; };
 struct Clip {

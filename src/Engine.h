@@ -1,8 +1,9 @@
 #pragma once
 #include "Protocol.h"
-#include "Midi.h"
+#include "Memory.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <mutex>
+#include <optional>
 #include <condition_variable>
 #include <thread>
 
@@ -48,7 +49,7 @@ public:
     Index responseVersion() const noexcept { return revision.load(std::memory_order_relaxed); }
 private:
     struct Frame { Index session, pos; Time stamp; float left,right; };
-    struct Job { Clip clip; Index session,number; Time end; MidiWindow midi; S tonal; };
+    struct Job { Clip clip; Index session,number; Time end; MidiWindow midi; S musicalContext; };
     // Only the producer updates position. Host suspends callbacks during prepare.
     std::vector<Frame> fifo;
     int channelCount=0;
@@ -61,6 +62,7 @@ private:
     std::atomic<Index> midiRead{0}, midiWrite{0}, midiSession{0}, overflowSession{0}, noteMeter{0};
     MidiHistory midiHistory;
     TonalMemory memory;
+    std::optional<SessionMemory> structure;
     std::atomic<Index> frozen{0};
     Time lastFrame{};
     Index lastSubmitted=0, lastSound=0;

@@ -4,7 +4,7 @@
 
 Astra Listener is a VST3 plug-in that listens as you play piano and occasionally offers a short written observation. It might pick out an inner voice, notice how you stretch a phrase, or catch two harmonies colliding. You can keep playing without exporting a take, loading a score or asking a question.
 
-**v0.4 · Experimental · Windows x64 · Tested with Cubase 12 · Build from source**
+**v0.5 · Experimental · Windows x64 · Cubase 12 listening tests pending · Build from source**
 
 [Get started](#get-started-in-cubase) · [Live setup](#start-a-live-session) · [Cost and privacy](#cost-and-privacy) · [Build and test](#build-and-test) · [Roadmap](docs/05-backlog.md)
 
@@ -46,6 +46,7 @@ At the default settings, Astra hears the last **12 seconds** of playing every **
 
 - **Audio** comes from the channel you choose. Keep your instrument, ASIO driver and monitoring setup.
 - **Optional MIDI** adds note, velocity, timing and pedal information. Turn on [Musical detail](docs/04-midi.md#musical-detail) to compare texture, register, articulation and rhythmic activity across a phrase.
+- **[Session memory](docs/04-midi.md#session-memory)** looks for a returning phrase even in another register or key. It can also flag a long build, an emphatic arrival or a shift in harmonic colour. Enable it in Settings with Use MIDI. It starts off.
 - **Feedback** keeps the latest comment prominent. [Settings](docs/screenshots/settings.png) lets you change the listening style. [Debug](docs/screenshots/debug.png) shows the evidence, timing and estimated cost for each turn.
 
 ## Get started in Cubase
@@ -72,7 +73,7 @@ Reopening the editor restores the default controls and keeps labelled results in
 
 ## Cost and privacy
 
-**Mock runs locally. Live sends audio to OpenAI and incurs API charges.** Selecting Live alone sends nothing. With MIDI enabled, requests can include a text summary of notes, velocities, pedal events and musical estimates. Recent text context adds previous observations. Only share performances you have permission to transmit.
+**Mock runs locally. Live sends audio to OpenAI and incurs API charges.** Selecting Live alone sends nothing. With MIDI enabled, requests can include a text summary of notes, velocities, pedal events and musical estimates. Session memory can add clues from earlier in the same take, increasing input tokens without sending extra audio. Recent text context adds previous observations. Only share performances you have permission to transmit.
 
 The plug-in keeps up to 200 turns in memory. It writes no audio clips to disk and saves no key, settings, audio or results in the Cubase project. Live requests set `store: false`. See [OpenAI’s API data controls](https://platform.openai.com/docs/guides/your-data) for service-side handling.
 
@@ -118,7 +119,7 @@ For a short paid test, set **Window** to 12 seconds and **Interval** to 60 secon
 | Musical friend | Emotional response over a longer passage | 60 s / 30 s | Off |
 | Original | One brief, specific observation | 15 s / 10 s | Off |
 
-Choose a preset while stopped. It replaces your edited prompt, timing and MIDI choice, and enables recent text context. Mode, schedule, Musical detail and previous results stay unchanged. Press Start separately.
+Choose a preset while stopped. It replaces your edited prompt, timing and MIDI choice, and enables recent text context. Mode, schedule, Musical detail, Session memory and previous results stay unchanged. Both MIDI analysis options require Use MIDI. Press Start separately.
 
 You can edit the instructions up to 8,192 characters. Longer pastes remain editable with Start disabled. Window and interval each range from 1 to 60 seconds. Both 2.3 and 2.4 mention a five-second interval in the prompt, so update that line if you change the cadence.
 
@@ -128,7 +129,7 @@ You can edit the instructions up to 8,192 characters. Longer pastes remain edita
 
 **Treat musical claims as suggestions.** A short excerpt can make a passing chord sound like a key change. MIDI helps check pitches, but it cannot tell which hand played a note. The experimental pause detector can also mistake a rest for a phrase ending.
 
-The [development backlog](docs/05-backlog.md) tracks listening tests for harmonic accuracy, pacing and response time. To compare presets, start with **Fixed interval** and **Musical detail** off. Change one setting per pass.
+The [development backlog](docs/05-backlog.md) tracks listening tests for harmonic accuracy, pacing and response time. To compare presets, use **Fixed interval** and leave **Musical detail** and **Session memory** off. Change one setting per pass.
 
 <details>
 <summary>Experimental schedules and latency diagnostics</summary>
@@ -179,7 +180,7 @@ C++20 and JUCE provide the VST3 wrapper, stock controls, JSON and base64. WinHTT
 
 ### Estimates
 
-The v0.4 estimator in `Usage::estimate` assumes USD 8 for ordinary input, 0.40 for cached reads, 10 for cache writes (30 minutes) and 40 for output, each per million tokens. No extended retention is requested. Subtract identifiable read and write subsets before charging ordinary input. Absent cache counts imply no reported activity. Reasoning is included in output and audio is included in total input. Missing totals, inconsistent subsets and unsupported long context give unknown cost. The session total sums known estimates and marks gaps in coverage as partial, including failed or cancelled dispatches. Mock and Live never share a session.
+The estimator in `Usage::estimate` assumes USD 8 for ordinary input, 0.40 for cached reads, 10 for cache writes (30 minutes) and 40 for output, each per million tokens. No extended retention is requested. Subtract identifiable read and write subsets before charging ordinary input. Absent cache counts imply no reported activity. Reasoning is included in output and audio is included in total input. Missing totals, inconsistent subsets and unsupported long context give unknown cost. The session total sums known estimates and marks gaps in coverage as partial, including failed or cancelled dispatches. Mock and Live never share a session.
 
 The separate audio-only estimate uses 20 billed tokens/s × USD 8 per million × seconds dispatched, counting overlaps and excluding skips. A 15 s clip is USD 0.0024, or USD 0.864/hour at six per minute. This sanity check assumes dispatched clips were received even if interrupted. It is never added to the usage estimate.
 

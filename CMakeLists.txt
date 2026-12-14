@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AstraListener VERSION 0.4.0 LANGUAGES C CXX)
+project(AstraListener VERSION 0.5.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -14,7 +14,7 @@ FetchContent_MakeAvailable(JUCE)
 juce_add_plugin(Listener COMPANY_NAME "Piano Lab" BUNDLE_ID "lab.piano.astralistener"
     PLUGIN_MANUFACTURER_CODE PnLb PLUGIN_CODE AsL1 PRODUCT_NAME "Astra Listener"
     NEEDS_MIDI_INPUT TRUE FORMATS VST3 COPY_PLUGIN_AFTER_BUILD FALSE)
-target_sources(Listener PRIVATE src/Midi.cpp src/Plugin.cpp src/Engine.cpp src/Protocol.cpp src/Transport.cpp)
+target_sources(Listener PRIVATE src/Memory.cpp src/Midi.cpp src/Plugin.cpp src/Engine.cpp src/Protocol.cpp src/Transport.cpp)
 target_compile_definitions(Listener PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_ALSA=0 JUCE_JACK=0)
 target_link_libraries(Listener PRIVATE juce::juce_audio_processors)

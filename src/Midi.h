@@ -40,10 +40,11 @@ MidiReport analyseMidi(const MidiWindow&,int rate);
 class TonalMemory {
 public:
     void add(PianoEvent,int rate);
-    juce::String describe(uint64_t end,int rate);
+    juce::String describe(uint64_t end,int rate,bool journey=false);
 private:
     MidiWindow span;
     juce::String established, candidate;
+    std::deque<juce::String> centres;
     uint64_t confirmed=0;
     void advance(uint64_t,int);
 };
