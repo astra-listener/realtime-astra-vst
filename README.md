@@ -82,7 +82,17 @@ The footer shows a running estimate. **Partial** means some usage is unknown. Ch
 
 ### Start a Live session
 
-Confirm your API project has billing and access to `gpt-6.3-astra`. Close all Cubase instances. Open PowerShell, adjust the executable path if needed and run the following block. Paste your [API key](https://platform.openai.com/api-keys) when prompted.
+Confirm your API project has billing and access to `gpt-6.3-astra`. Close all Cubase instances. Choose how to provide your [API key](https://platform.openai.com/api-keys).
+
+**Remember the key on Windows.** Run this once from the repository root to install the optional [Cubase launcher](tools/windows/README.md).
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\windows\Launcher.ps1
+```
+
+Open **Cubase 12 with Astra** on your desktop. Paste the key into the masked dialog on first launch. Windows encrypts the saved key for your user account. Use **Manage Astra API Key** in the Start menu to replace or forget it. See the [launcher guide](tools/windows/README.md) for other Cubase paths, security considerations and removal.
+
+**One session without saving the key.** Open PowerShell, adjust the executable path if needed and run the following block. Paste your key when prompted.
 
 ```powershell
 $key = Read-Host "OpenAI API key" -AsSecureString

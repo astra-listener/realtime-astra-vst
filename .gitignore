@@ -1,2 +1,8 @@
 /build*/
 .vs/
+
+# Local Windows launcher builds and user credentials
+/tools/windows/*.exe
+/tools/windows/Installation.cs
+*.dpapi
+*.dpapi.*
