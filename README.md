@@ -32,11 +32,15 @@ Sometimes the most useful observation is about the playing itself.
 
 These are selected moments from development sessions. Astra also gets things wrong. In one take it confidently described a shift to G minor that the pianist confirmed never happened. [Listening notes and test cases](docs/05-backlog.md#evidence-from-cubase)
 
-## What’s new in v0.6
+## What’s new since v0.4
 
 Try **[Musical Presence](docs/screenshots/presence.png)**. Play a phrase, take it somewhere else, then bring it back in another key. Astra looks for the return and listens for how you shape the arrival. A sudden change in the playing can bring the next request forward by up to 2.5 seconds at the preset’s default interval.
 
-The preset turns on [Session memory](docs/04-midi.md#session-memory) and uses 10-second clips. Attentive Companionship remains the default. Cubase now [saves each insert’s settings](#saving-a-cubase-project), including your custom prompt. Capture always starts stopped.
+- **v0.6** uses 10-second clips for Musical Presence. In Debug, look for **Event** to see what prompted an early request and the estimated delay until feedback appeared. Attentive Companionship remains the default.
+- **v0.5.1** added [per-insert project settings](#saving-a-cubase-project), including custom prompts. If you’re upgrading from an older version, configure each insert once and save your project again. Capture always starts stopped.
+- **v0.5** added [Session memory](docs/04-midi.md#session-memory). Musical Presence enables it automatically. Route MIDI from your piano to give Astra clues about returning phrases and changes in harmony.
+
+On Windows, the optional [Cubase launcher](tools/windows/README.md) can remember your API key between sessions. In the plug-in, hover over any of the four checkboxes for a quick explanation.
 
 ## How it works
 
@@ -91,7 +95,7 @@ To uninstall, remove the insert, close Cubase, remove the copied bundle and resc
 
 **Mock runs locally. Live sends audio to OpenAI and incurs API charges.** Selecting Live alone sends nothing. With MIDI enabled, requests can include a text summary of notes, velocities, pedal events and musical estimates. Session memory can add clues from earlier in the same take, increasing input tokens without sending extra audio. Recent text context adds previous observations. Only share performances you have permission to transmit.
 
-The plug-in keeps up to 200 turns in memory. The plug-in saves your prompt as plain text in the project. Check it before sharing a project or preset. Astra excludes the API key, recorded audio, MIDI evidence, session memory contents, replies and costs from its saved settings. Live requests set `store: false`. See [OpenAI’s API data controls](https://platform.openai.com/docs/guides/your-data) for service-side handling.
+Astra keeps up to 200 turns in memory. It saves your prompt as plain text in the project. Check it before sharing a project or preset. Astra excludes the API key, recorded audio, MIDI evidence, session memory contents, replies and costs from its saved settings. Live requests set `store: false`. See [OpenAI’s API data controls](https://platform.openai.com/docs/guides/your-data) for service-side handling.
 
 At the default fixed interval, up to **12 requests per minute** can be billed, including quiet replies. One five-minute development take with MIDI produced 35 comments and 21 quiet replies, with an **estimated cost of US$1.05** for the completed requests. One cancelled request had unknown usage. Your cost depends on the settings, performance, token usage and pricing.
 
@@ -174,6 +178,8 @@ In **Debug** choose a turn from **All turns** to see the actual MIDI evidence se
 </details>
 
 ## Build and test
+
+The v0.6 Windows and Linux builds each passed five consecutive runs of both automated tests. These checks cover the processor and the exported VST3, including project state. The [verification report](VERIFICATION.md) lists the remaining Cubase listening tests.
 
 The tested Windows toolchain is Windows 11 x64, Visual Studio 2022 Build Tools 17.14.46 with Desktop development with C++, MSVC v143 14.44.35207 (compiler 19.44.35230), Windows SDK 10.0.26100.0 and bundled CMake 3.31.6-msvc6. Use the x64 Native Tools Command Prompt for VS 2022 in a fresh Windows checkout on a short local path. If copying from WSL, include `CMakeLists.txt`, `src`, `tests` and `docs/prompts`. CMake embeds the Musical Flow preset at configure time. Configure needs Internet access for the SHA-256-pinned JUCE 8.0.8 archive. JUCE includes the VST3 SDK. No other SDK, package manager or API key is needed.
 
