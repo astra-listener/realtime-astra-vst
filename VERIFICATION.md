@@ -1,6 +1,10 @@
 # v0.4 verification · 13 December 2026
 
-Windows x64 Release, VS 2022 MSVC, JUCE 8.0.8. The bundle at `%LOCALAPPDATA%\AstraListener-04-check\build\Listener_artefacts\Release\VST3\Astra Listener.vst3` matched the workspace build byte for byte. The manifest reports 0.4.0 and the unchanged ID `ABCDEF019182FAEB506E4C6241734C31`. The DLL SHA-256 is `ac9d935db12d2ca994d2701cce6d3176fb6216c98063e6672c9c4475174f8497`. Installation remains manual.
+Windows x64 Release, VS 2022 MSVC, JUCE 8.0.8. The bundle at `%LOCALAPPDATA%\AstraListener-04-check\build\Listener_artefacts\Release\VST3\Astra Listener.vst3` matched the workspace build byte for byte. The manifest reports 0.4.0 and the unchanged ID `ABCDEF019182FAEB506E4C6241734C31`. The original DLL SHA-256 was `ac9d935db12d2ca994d2701cce6d3176fb6216c98063e6672c9c4475174f8497`. Installation remains manual.
+
+## Checkbox tooltips · 14 December 2026
+
+The rebuilt Windows DLL has SHA-256 `507630ae373454eac48d94798a6a7291202806f8230889d8a006c444d11d36dc`. Windows and Linux CTest passed 2/2 each. The Windows editor test displayed each tooltip and checked its bounds. All three rendered screenshots were legible. In Cubase, open Settings and hover over Use MIDI, Recent text context and Musical detail for about half a second each. Verify the tips appear and dismiss at your usual display scaling.
 
 ## Automated results
 

@@ -80,6 +80,9 @@ struct Theme final : juce::LookAndFeel_V4 {
         setColour(juce::ComboBox::textColourId,ink);
         setColour(juce::ScrollBar::thumbColourId,muted.withAlpha(0.5f));
         setColour(Label::textColourId,muted);
+        setColour(juce::TooltipWindow::backgroundColourId,control);
+        setColour(juce::TooltipWindow::textColourId,ink);
+        setColour(juce::TooltipWindow::outlineColourId,mint);
     }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& colour,
                               bool over,bool down) override {
@@ -118,6 +121,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
     Label title,warning,cadence,info,capture,request,message,intervalLabel,windowLabel,
           latestLabel,earlierLabel,status,session,cost,summary,instructionsLabel,scenarioLabel;
     Text prompt,console,latest,earlier;
+    juce::TooltipWindow tooltips{this,500};
     S error;
     float meter=0, progress=0;
     std::array<Component*,10> fields{&analysis,&scheduling,&useMidi,&mode,&scenario,&interval,&window,&context,&prompt,&preset};
@@ -171,6 +175,13 @@ public:
         addAndMakeVisible(useMidi);
         addAndMakeVisible(midiStatus);
         useMidi.setComponentID("midi");
+        context.setComponentID("context");
+        useMidi.setTooltip("Add notes, timing, velocity and pedal data from a routed MIDI track. "
+                           "In Live mode, Astra receives these details alongside the audio.");
+        context.setTooltip("Include up to three recent comments to help Astra follow the performance "
+                           "and avoid repeating itself.");
+        analysis.setTooltip("Requires Use MIDI. Give Astra extra clues about changes in texture, "
+                            "dynamics, rhythm and tonal centre. Uses more input tokens in Live mode.");
         midiStatus.setComponentID("midiStatus");
         useMidi.onClick=[this]{ refresh(); };
         midiStatus.setJustificationType(juce::Justification::centredRight);

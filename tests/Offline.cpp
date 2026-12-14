@@ -261,6 +261,21 @@ static void editorViews() {
     CHECK(field("prompt")->getText()==attentive);
     click("settings");
     CHECK(field("prompt")->isVisible() && !field("latest")->isVisible());
+    juce::TooltipWindow* tips=nullptr;
+    for (auto* child : editor->getChildren())
+        if (auto* window=dynamic_cast<juce::TooltipWindow*>(child)) tips=window;
+    CHECK(tips && !tips->isVisible());
+    auto checkTip=[&](const char* id,const char* detail) {
+        auto* toggle=dynamic_cast<juce::ToggleButton*>(editor->findChildWithID(id));
+        CHECK(toggle && toggle->isVisible() && toggle->getTooltip().contains(detail));
+        tips->displayTip(toggle->localPointToGlobal(toggle->getLocalBounds().getCentre()),toggle->getTooltip());
+        CHECK(tips->isVisible() && editor->getLocalBounds().contains(tips->getBounds()));
+        snapshot(id);
+        tips->hideTip();
+    };
+    checkTip("midi","routed MIDI track");
+    checkTip("context","three recent comments");
+    checkTip("analysis","Requires Use MIDI");
     snapshot("settings");
     click("start");
     CHECK(field("latest")->isVisible());
