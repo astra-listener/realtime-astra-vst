@@ -38,7 +38,7 @@ void Processor::editSettings(const Settings& next,unsigned version) {
 namespace {
 // Stable IDs in the saved format. Append new choices rather than renumbering.
 enum Preset { custom=0, baseline=1, friendMode=2, original=3, flowMode=4, presenceMode=5 };
-constexpr int stateTag=0x01545341; // AST + format version 1, little endian
+constexpr int oldTag=0x01545341, stateTag=0x02545341; // AST + version
 constexpr int liveFlag=1, contextFlag=2, midiFlag=4, detailFlag=8, memoryFlag=16;
 
 Processor::Settings decodeSettings(const void* data,int size) {
@@ -46,14 +46,17 @@ Processor::Settings decodeSettings(const void* data,int size) {
     // formats also fall back to a stopped Mock instance.
     if (!data || size<14) return {};
     juce::MemoryInputStream in(data,size_t(size),false);
-    if (in.readInt()!=stateTag) return {};
+    int tag=in.readInt();
+    if (tag!=stateTag && tag!=oldTag) return {};
     auto byte=[&]{ return int(uint8_t(in.readByte())); };
     int preset=byte(), interval=byte(), window=byte(), scenario=byte(), schedule=byte(), flags=byte();
+    int budget=tag==oldTag ? 3 : byte();
+    int header=tag==oldTag ? 14 : 15;
     int length=in.readInt();
     if (preset>presenceMode || interval<1 || interval>60 || window<1 || window>60
         || scenario>int(Mock::broken) || schedule>int(Schedule::presence)
-        || flags>31 || length!=size-14) return {};
-    auto* text=static_cast<const char*>(data)+14;
+        || flags>31 || budget<1 || budget>100 || length!=size-header) return {};
+    auto* text=static_cast<const char*>(data)+header;
     if (!juce::CharPointer_UTF8::isValidString(text,length)) return {};
     Processor::Settings result;
     result.preset=preset;
@@ -63,7 +66,8 @@ Processor::Settings decodeSettings(const void* data,int size) {
     c.interval=interval;
     c.window=window;
     c.mock=Mock(scenario);
-    c.schedule=Schedule(schedule);
+    c.budget=budget;
+    c.schedule=Schedule(schedule)==Schedule::parallel ? Schedule::fixed : Schedule(schedule);
     c.live=flags&liveFlag;
     c.context=flags&contextFlag;
     c.useMidi=flags&midiFlag;
@@ -86,6 +90,7 @@ void Processor::getStateInformation(juce::MemoryBlock& data) {
     out.writeByte(char(c.schedule));
     out.writeByte(char((c.live?liveFlag:0) | (c.context?contextFlag:0) | (c.useMidi?midiFlag:0)
                        | (c.analysis?detailFlag:0) | (c.sessionMemory?memoryFlag:0)));
+    out.writeByte(char(c.budget));
     auto length=c.prompt.getNumBytesAsUTF8();
     out.writeInt(int(length));
     out.write(c.prompt.toRawUTF8(),length);
@@ -118,6 +123,9 @@ static S consoleText(const View& v,Index selected) {
         if (r.text.isNotEmpty()) text << "    " << r.text;
         text << "\n";
         if (r.status.startsWith("skipped")) continue;
+        if (t.contextSeconds>0)
+            text << "Conversation " << S(t.contextSeconds,2) << " s   44100 Hz mono   "
+                 << (t.replay?"History replay":"New audio") << "   Reserve $" << S(t.reserve,4) << "\n";
         if (t.event.isNotEmpty())
             text << "Event " << t.event << " at " << number(t.eventTime)
                  << " s   to clip end " << number(t.end-t.eventTime)
@@ -131,7 +139,7 @@ static S consoleText(const View& v,Index selected) {
              << " s   From send (s)   connect " << offset(net.connecting) << " - " << offset(net.connected)
              << "   upload " << offset(net.uploaded) << "   headers " << offset(net.headers)
              << "   body " << offset(net.body) << "   Feedback " << number(t.displayed) << "\n";
-        text << "HTTP " << (t.http ? S(t.http) : S("?")) << "   model " << (r.modelID.isEmpty()?S("?"):r.modelID)
+        text << (t.http==101?"WebSocket ":"HTTP ") << (t.http ? S(t.http) : S("?")) << "   model " << (r.modelID.isEmpty()?S("?"):r.modelID)
              << "   bytes " << S(t.bytes) << "   encode " << number(t.encoding)
              << " s   sent +" << number(t.dispatch) << " s   first " << number(t.first)
              << " s   done " << number(t.complete) << " s   end to first " << number(t.age) << " s\n"
@@ -214,8 +222,8 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
     Page page=Page::feedback;
     Button feedback{"Feedback"},settings{"Settings"},debug{"Debug"};
     juce::ComboBox mode,scenario;
-    juce::Slider interval,window;
-    juce::ToggleButton context{"Recent text context"},useMidi{"Use MIDI"};
+    juce::Slider interval,window,budget;
+    juce::ToggleButton useMidi{"Use MIDI"};
     Label midiStatus,scheduleLabel;
     juce::ToggleButton analysis{"Musical detail"},sessionMemory{"Session memory"};
     juce::ComboBox scheduling,inspect;
@@ -226,16 +234,16 @@ class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
     juce::Value promptValue{new PromptValue([this](const S& text){ publish(text); })};
     juce::ComboBox preset;
     Button start{"Start"},finish{"Finish"},stop{"Stop"},clear{"Clear"};
-    Label title,warning,cadence,info,capture,request,message,intervalLabel,windowLabel,
+    Label title,warning,cadence,info,capture,request,message,intervalLabel,windowLabel,budgetLabel,
           latestLabel,earlierLabel,status,session,cost,summary,instructionsLabel,scenarioLabel;
     Text prompt,console,latest,earlier;
     juce::TooltipWindow tooltips{this,500};
     S error;
     float meter=0, progress=0;
-    std::array<Component*,11> fields{&sessionMemory,&analysis,&scheduling,&useMidi,&mode,&scenario,&interval,&window,&context,&prompt,&preset};
+    std::array<Component*,11> fields{&sessionMemory,&analysis,&scheduling,&useMidi,&mode,&scenario,&interval,&window,&budget,&prompt,&preset};
     std::array<Component*,4> reading{&latestLabel,&latest,&earlierLabel,&earlier};
-    std::array<Component*,14> options{&sessionMemory,&scheduleLabel,&analysis,&scheduling,&scenario,&scenarioLabel,&interval,&intervalLabel,&window,
-                                      &windowLabel,&context,&prompt,&instructionsLabel,&cadence};
+    std::array<Component*,15> options{&sessionMemory,&scheduleLabel,&analysis,&scheduling,&scenario,&scenarioLabel,&interval,&intervalLabel,&window,
+                                      &windowLabel,&budgetLabel,&budget,&prompt,&instructionsLabel,&cadence};
     std::array<Component*,6> diagnostics{&inspect,&info,&capture,&request,&message,&console};
     static void label(Label& l,const S& s) { l.setText(s,juce::dontSendNotification); }
     static void replace(Text& box,const S& text) {
@@ -278,8 +286,9 @@ public:
         preset.addItem("Attentive Companionship",baseline);
         preset.addItem("Musical Presence",presenceMode);
         preset.addItem("Musical Flow 2.4",flowMode);
-        scheduling.addItemList({"Fixed interval","Fresh after busy","Phrase pauses","Two in flight","Musical events"},1);
-        scheduling.setTooltip("Musical events can bring a request forward and allow two in flight. "
+        scheduling.addItemList({"Fixed interval","Fresh after busy","Phrase pauses"},1);
+        scheduling.addItem("Musical events",5);
+        scheduling.setTooltip("Musical events can bring a request forward. Turns run in order. "
                               "Use MIDI and Session memory for phrase returns and harmonic shifts.");
         scheduling.setComponentID("scheduling");
         inspect.setComponentID("inspect");
@@ -305,15 +314,15 @@ public:
         addAndMakeVisible(useMidi);
         addAndMakeVisible(midiStatus);
         useMidi.setComponentID("midi");
-        context.setComponentID("context");
+        budget.setComponentID("budget");
         useMidi.setTooltip("Add notes, timing, velocity and pedal data from a routed MIDI track. "
                            "In Live mode, Astra receives these details alongside the audio.");
-        context.setTooltip("Include up to three recent comments to help Astra follow the performance "
-                           "and avoid repeating itself.");
+        budget.setTooltip("Estimated USD per Live take. Stop before a turn could exceed this estimate. "
+                          "History may be replayed. This is not a billing cap.");
         analysis.setTooltip("Requires Use MIDI. Give Astra extra clues about changes in texture, "
                             "dynamics, rhythm and tonal centre. Uses more input tokens in Live mode.");
         midiStatus.setComponentID("midiStatus");
-        for (auto* toggle : {&useMidi,&context,&analysis,&sessionMemory})
+        for (auto* toggle : {&useMidi,&analysis,&sessionMemory})
             toggle->onClick=[this]{ changed(); };
         scheduling.onChange=scenario.onChange=[this]{ changed(); };
         mode.setComponentID("mode");
@@ -323,7 +332,8 @@ public:
         midiStatus.setJustificationType(juce::Justification::centredRight);
         label(title,"Astra Listener");
         label(intervalLabel,"Interval");
-        label(windowLabel,"Window");
+        label(windowLabel,"First clip");
+        label(budgetLabel,"Limit ($)");
         label(instructionsLabel,"Listening instructions");
         label(scenarioLabel,"Mock response");
         label(scheduleLabel,"Scheduling");
@@ -339,13 +349,15 @@ public:
         stop.setColour(Button::buttonColourId,juce::Colour(0xff743f44));
         mode.addItemList({"Mock","Live"},1);
         scenario.addItemList({"Mock success","Delay 13 s","Quiet","Timeout","HTTP 401","HTTP 429","Broken SSE"},1);
-        for (auto* s : {&interval,&window}) {
+        for (auto* s : {&interval,&window,&budget}) {
             s->setRange(1,60,1);
             s->onValueChange=[this]{ changed(); };
             s->setSliderStyle(juce::Slider::IncDecButtons);
             s->setTextBoxStyle(juce::Slider::TextBoxLeft,false,57,26);
             s->setTextValueSuffix(" s");
         }
+        budget.setRange(1,100,1);
+        budget.setTextValueSuffix("");
         for (auto* t : {&latest,&earlier,&prompt,&console}) {
             t->setMultiLine(true);
             t->setReadOnly(t!=&prompt);
@@ -405,12 +417,15 @@ public:
         scheduling.setSelectedId(int(c.schedule)+1,juce::dontSendNotification);
         sessionMemory.setToggleState(c.sessionMemory,juce::dontSendNotification);
         analysis.setToggleState(c.analysis,juce::dontSendNotification);
+        budget.setValue(c.budget,juce::dontSendNotification);
         applyControls(saved.preset,c);
     }
 
     Processor::Settings controls(const S& text) const {
-        Config c{int(interval.getValue()),int(window.getValue()),context.getToggleState(),
+        Config c{int(interval.getValue()),int(window.getValue()),true,
                  mode.getSelectedId()==2,text,Mock(scenario.getSelectedId()-1)};
+        c.continuous=true;
+        c.budget=int(budget.getValue());
         c.useMidi=useMidi.getToggleState();
         c.schedule=Schedule(scheduling.getSelectedId()-1);
         c.sessionMemory=sessionMemory.getToggleState();
@@ -444,6 +459,7 @@ public:
             c.schedule=Schedule::presence;
             return c;
         }
+        if (id==baseline) return Processor::Settings{}.config;
         if (id==flowMode) { Config c; c.prompt=musicalFlow; return c; }
         if (id==friendMode) return {30,60,true,false,musicalFriend,Mock::success,false};
         if (id==original) return {10,15,true,false,instructions,Mock::success,false};
@@ -454,7 +470,7 @@ public:
         preset.setSelectedId(id,juce::dontSendNotification);
         interval.setValue(config.interval,juce::dontSendNotification);
         window.setValue(config.window,juce::dontSendNotification);
-        context.setToggleState(config.context,juce::dontSendNotification);
+
         useMidi.setToggleState(config.useMidi,juce::dontSendNotification);
         prompt.setText(config.prompt,false);
         prompt.setCaretPosition(0);
@@ -491,7 +507,7 @@ public:
         earlier.setBounds(28,411,804,145);
         intervalLabel.setBounds(40,170,70,30); interval.setBounds(113,170,123,30);
         windowLabel.setBounds(252,170,75,30); window.setBounds(330,170,123,30);
-        context.setBounds(468,170,188,30); analysis.setBounds(661,170,155,30);
+        budgetLabel.setBounds(462,170,78,30); budget.setBounds(540,170,112,30); analysis.setBounds(661,170,155,30);
         cadence.setBounds(40,206,764,26);
         sessionMemory.setBounds(661,243,155,30);
         instructionsLabel.setBounds(40,246,590,24); prompt.setBounds(44,279,772,195);
@@ -565,7 +581,7 @@ public:
         int n=int(interval.getValue()), w=int(window.getValue());
         bool variable=scheduling.getSelectedId()==3;
         bool adaptive=scheduling.getSelectedId()==int(Schedule::presence)+1;
-        label(summary,S(w)+((variable || adaptive)?" s / target ":" s clips every ")+S(n)+" s");
+        label(summary,"Continuous / "+S(n)+" s");
         if (v.inputNotes!=meterCount) { meterCount=v.inputNotes; lastNote=Clock::now(); }
         bool active=v.lastPitch>=0 && seconds(lastNote,Clock::now())<1.5;
         bool midi=useMidi.getToggleState();
@@ -575,14 +591,12 @@ public:
         if (midi && v.midiOverflow) routing="MIDI overflow / audio only";
         label(midiStatus,routing);
         midiStatus.setColour(Label::textColourId,midi && v.midiOverflow?amber:active?mint:muted);
-        label(warning,live ? (midi ? "Start sends audio and MIDI details to OpenAI and may incur API charges."
-                                   : "Start sends audio from this insert to OpenAI and may incur API charges.")
+        label(warning,live ? S("OpenAI: audio")+(midi?" + MIDI":"")+", incl. replays. Paid / est. limit $"+S(int(budget.getValue()))+" per take."
                            : "Mock runs offline. Replies and costs are simulated.");
-        if (live && v.running)
-            label(warning,S("Live sends audio")+(midi?" + MIDI":"")+". Finish may send one extra paid clip. Stop cancels.");
         if (over) label(warning,"Instructions too long. Edit in Settings before starting.");
         warning.setColour(Label::textColourId,live || over ? amber : muted);
         S problem=error;
+        if (!v.running && problem.isEmpty() && v.config.continuous) problem=v.notice;
         if (!v.running && problem.isEmpty())
             for (auto& row:v.rows) if (row.result.fatal) problem=row.result.status;
         if (problem.isEmpty() && !v.rows.empty()) {
@@ -597,7 +611,7 @@ public:
         }
         auto last=v.rows.empty() ? S{} : v.rows.back().result.status;
         S activity=problem.isNotEmpty()?"Error":!v.running?"Stopped":v.finishing?"Finishing":
-            last=="skipped_busy"?"Busy / skipped":v.pending?"Waiting for reply":
+            last=="skipped_busy"?"Buffering":v.pending?(v.rows.back().replay?"Rebuilding context":"Waiting for reply"):
             last=="quiet"?"Listening / quiet":last.startsWith("skipped")?"Listening / skipped":"Listening";
         label(status,activity+"    "+clockText(v.elapsed));
         status.setColour(Label::textColourId,problem.isNotEmpty() || last.startsWith("skipped")?amber:mint);
@@ -608,23 +622,25 @@ public:
         repaint(260,587,90,14); repaint(24,140,812,5);
         if (page==Page::feedback) updateFeedback(v,w);
         if (page==Page::settings)
-            label(cadence,S("Overlap ")+S(std::max(0,w-n))+" s     Gap "+S(std::max(0,n-w))
-                  +" s     "+S(60./n,2)+" requests/min     gpt-6.3-astra     Reasoning low");
+            label(cadence,"One conversation per take. Up to 10 min of audio may be resent. Budget is an estimate.");
         if (page==Page::settings && variable)
             label(cadence,"Pause after sound can trigger early. Up to "+S(90./n,1)+" requests/min. Live charges may increase.");
-        if (page==Page::settings && scheduling.getSelectedId()==4)
-            label(cadence,"Two simultaneous requests allowed. Fewer busy skips may increase Live charges.");
         if (page==Page::settings && adaptive)
             label(cadence,"Musical events can advance a slot by up to "+S(std::min(3.,n*0.5),1)
-                  +" s. Two in flight. Target "+S(60./n,1)+" requests/min.");
+                  +" s. Up to 10 min of audio may be resent.");
         if (page!=Page::debug) return;
         label(info,S(!v.running?"Stopped":v.fill<1?"Filling":"Capturing")+"   |   "+S(v.rate)+" Hz    "
               +S(v.channels)+" in / "+S(v.channels)+" out    Peak "+S(v.peak,4)
               +"    Capture "+S(v.elapsed,2)+" s    History "+S(v.fill*100,1)+"%    FIFO "+S(v.fifo*100,1)+"%");
         label(capture,S("Dropped frames ")+S(v.dropped)+"    Busy skips "+S(v.busy)+"    All skips "+S(v.missed)+"    "+v.notice);
         label(request,S(v.config.live?"Live":"Mock")+" session    Request "+(v.pending?"pending":"idle")
-              +"    Est. $"+S(v.usd,6)+(v.partial?" (partial)":"")+"    Audio only $"+S(v.sentSeconds*0.00016,6));
+              +"    Est. $"+S(v.usd,6)+(v.partial?" (partial)":"")+"    Budget $"+S(v.config.budget)+"    New audio "+S(v.sentSeconds,1)+" s");
         label(message,"Seconds    /    ? = unavailable    /    Select a turn to inspect MIDI");
+        if (v.config.continuous && !v.rows.empty()) {
+            auto& t=v.rows.back();
+            label(message,"Context "+number(t.contextSeconds,1)+" s   /   Cached "+tokens(t.result.usage.cached)
+                  +"   /   Writes "+tokens(t.result.usage.written)+(t.replay?"   /   Replay":""));
+        }
         auto current=v.rows.empty()?0:v.rows.back().session;
         auto lastNumber=v.rows.empty()?0:v.rows.back().number;
         if (current!=inspectSession || lastNumber!=inspectLast || !inspect.getNumItems()) {

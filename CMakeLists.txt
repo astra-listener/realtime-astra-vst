@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AstraListener VERSION 0.7.0 LANGUAGES C CXX)
+project(AstraListener VERSION 0.8.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -21,7 +21,7 @@ juce_add_plugin(Listener COMPANY_NAME "Piano Lab" BUNDLE_ID "lab.piano.astralist
 juce_add_binary_data(CompanionAssets NAMESPACE AstraWeb HEADER_NAME AstraWeb.h SOURCES
     companion/dist/index.html companion/dist/app.css companion/dist/app.js)
 set_target_properties(CompanionAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
-target_sources(Listener PRIVATE src/Companion.cpp src/qr/qrcodegen.cpp src/Memory.cpp src/Midi.cpp src/Plugin.cpp src/Engine.cpp src/Protocol.cpp src/Transport.cpp)
+target_sources(Listener PRIVATE src/Conversation.cpp src/Companion.cpp src/qr/qrcodegen.cpp src/Memory.cpp src/Midi.cpp src/Plugin.cpp src/Engine.cpp src/Protocol.cpp src/Transport.cpp)
 target_compile_definitions(Listener PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_ALSA=0 JUCE_JACK=0)
 target_link_libraries(Listener PRIVATE CompanionAssets juce::juce_audio_processors)

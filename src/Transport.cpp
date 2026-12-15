@@ -24,6 +24,8 @@ struct Operation {
     DWORD last=0, length=0, error=0;
     NetworkTimes times;
     char buffer[16384];
+    bool websocket=false;
+    WINHTTP_WEB_SOCKET_BUFFER_TYPE kind{};
     static void CALLBACK notify(HINTERNET,DWORD_PTR context,DWORD status,void* info,DWORD size) {
         if (!context) return;
         auto& self=*reinterpret_cast<Operation*>(context);
@@ -36,6 +38,12 @@ struct Operation {
         if (status==WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE) self.times.headers=now;
         if (status==WINHTTP_CALLBACK_STATUS_READ_COMPLETE && size && self.times.body==Time{})
             self.times.body=now;
+        if (self.websocket && status==WINHTTP_CALLBACK_STATUS_READ_COMPLETE && info && size==sizeof(WINHTTP_WEB_SOCKET_STATUS)) {
+            auto& read=*static_cast<WINHTTP_WEB_SOCKET_STATUS*>(info);
+            self.kind=read.eBufferType;
+            size=read.dwBytesTransferred;
+        }
+        if (status==WINHTTP_CALLBACK_STATUS_HANDLE_CREATED) return;
         self.last=status;
         self.length=size;
         if (status==WINHTTP_CALLBACK_STATUS_REQUEST_ERROR)
@@ -68,7 +76,7 @@ Http live(const std::string& body,const Cancel& cancelled,const Sink& sink) {
     if (key.isEmpty() || key.containsAnyOf("\r\n")) return {401};
     S headers=("Content-Type: application/json\r\nAuthorization: Bearer "+key+"\r\n");
     Http network{0,"network error"};
-    Handle session{WinHttpOpen(L"AstraListener/0.7.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Handle session{WinHttpOpen(L"AstraListener/0.8.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                 nullptr,nullptr,WINHTTP_FLAG_ASYNC)};
     if (!session.value || !WinHttpSetTimeouts(session.value,10000,10000,45000,45000)) return network;
     Handle host{WinHttpConnect(session.value,L"api.openai.com",INTERNET_DEFAULT_HTTPS_PORT,0)};
@@ -134,6 +142,101 @@ Http live(const std::string& body,const Cancel& cancelled,const Sink& sink) {
 }
 }
 #endif
+
+
+#if JUCE_WINDOWS
+namespace {
+// WinHTTP notifies on its own threads. The socket and upgrade request use
+// separate contexts so closing the request cannot signal a socket read.
+struct Socket {
+    Handle session{},host{};
+    Operation op;
+    HINTERNET ws=nullptr;
+    ~Socket() { close(); }
+    void close() {
+        if (ws) { Request finish{std::exchange(ws,nullptr),op}; }
+    }
+    Http connect(const Cancel& cancelled,Time deadline) {
+        auto key=juce::SystemStats::getEnvironmentVariable("OPENAI_API_KEY",{}).trim();
+        if (key.isEmpty() || key.containsAnyOf("\r\n")) return {401};
+        S headers="Authorization: Bearer "+key+"\r\n";
+        Http failed{0,"WebSocket handshake failed"};
+        session.value=WinHttpOpen(L"AstraListener/0.8.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                  nullptr,nullptr,WINHTTP_FLAG_ASYNC);
+        if (!session.value || !WinHttpSetTimeouts(session.value,10000,10000,45000,45000)) return failed;
+        host.value=WinHttpConnect(session.value,L"api.openai.com",INTERNET_DEFAULT_HTTPS_PORT,0);
+        if (!host.value) return failed;
+        Operation upgrade;
+        Handle raw{WinHttpOpenRequest(host.value,L"GET",L"/v1/responses",nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE)};
+        auto h=raw.value;
+        DWORD disable=WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+        auto context=reinterpret_cast<DWORD_PTR>(&upgrade);
+        if (!h || !WinHttpSetOption(h,WINHTTP_OPTION_DISABLE_FEATURE,&disable,sizeof(disable))
+            || !WinHttpSetOption(h,WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,nullptr,0)
+            || !WinHttpSetOption(h,WINHTTP_OPTION_CONTEXT_VALUE,&context,sizeof(context))
+            || WinHttpSetStatusCallback(h,Operation::notify,
+                WINHTTP_CALLBACK_FLAG_SENDREQUEST_COMPLETE | WINHTTP_CALLBACK_FLAG_HEADERS_AVAILABLE |
+                WINHTTP_CALLBACK_FLAG_CONNECT_TO_SERVER | WINHTTP_CALLBACK_FLAG_HANDLES |
+                WINHTTP_CALLBACK_FLAG_READ_COMPLETE | WINHTTP_CALLBACK_FLAG_WRITE_COMPLETE |
+                WINHTTP_CALLBACK_FLAG_REQUEST_ERROR,0)==WINHTTP_INVALID_STATUS_CALLBACK) return failed;
+        Request request{std::exchange(raw.value,nullptr),upgrade};
+        if (cancelled() || !WinHttpSendRequest(h,headers.toWideCharPointer(),DWORD(-1),nullptr,0,0,context)
+            || !upgrade.wait(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE,cancelled,deadline)
+            || !WinHttpReceiveResponse(h,nullptr)
+            || !upgrade.wait(WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE,cancelled,deadline)) return failed;
+        DWORD code=0, size=sizeof(code);
+        if (!WinHttpQueryHeaders(h,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&code,&size,nullptr))
+            return failed;
+        if (code!=101) return {int(code),"WebSocket upgrade refused"};
+        op.websocket=true;
+        ws=WinHttpWebSocketCompleteUpgrade(h,reinterpret_cast<DWORD_PTR>(&op));
+        if (!ws) return failed;
+        return {101,{},-1,upgrade.times};
+    }
+    Http exchange(const std::string& body,const Cancel& cancelled,const Sink& sink) {
+        auto deadline=Clock::now()+90s;
+        Http result{101};
+        if (!ws) {
+            result=connect(cancelled,deadline);
+            if (!ws) return result;
+        }
+        auto failure=[&]() -> Http {
+            close(); // complete outstanding async operations before returning the body
+            return {0,cancelled()?"cancelled":"WebSocket interrupted. Take stopped.",-1,result.times};
+        };
+        if (cancelled() || WinHttpWebSocketSend(ws,WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+                const_cast<char*>(body.data()),DWORD(body.size()))!=NO_ERROR
+            || !op.wait(WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE,cancelled,deadline)) return failure();
+        result.times.uploaded=Clock::now();
+        std::string message;
+        while (!cancelled() && Clock::now()<deadline) {
+            if (WinHttpWebSocketReceive(ws,op.buffer,sizeof(op.buffer),nullptr,nullptr)!=NO_ERROR ||
+                !op.wait(WINHTTP_CALLBACK_STATUS_READ_COMPLETE,cancelled,deadline)) return failure();
+            if (result.times.body==Time{}) result.times.body=Clock::now();
+            if (op.kind!=WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE &&
+                op.kind!=WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) return failure();
+            if (op.length>sizeof(op.buffer) || message.size()+op.length>2*1024*1024) return failure();
+            message.append(op.buffer,op.length);
+            if (op.kind==WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
+                // Feed one whole WebSocket JSON event to the existing SSE parser.
+                if (!sink("data: "+message+"\n\n")) return result;
+                message.clear();
+            }
+        }
+        return failure();
+    }
+};
+}
+#endif
+Transport openSocket() {
+   #if JUCE_WINDOWS
+    return [socket=std::make_shared<Socket>()](const Config&,const std::string& body,const Cancel& cancel,const Sink& sink) {
+        return socket->exchange(body,cancel,sink);
+    };
+   #else
+    return send;
+   #endif
+}
 
 Http send(const Config& config,const std::string& body,const Cancel& cancelled,const Sink& sink) {
     if (config.live) {

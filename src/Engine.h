@@ -1,5 +1,5 @@
 #pragma once
-#include "Protocol.h"
+#include "Conversation.h"
 #include "Memory.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <mutex>
@@ -20,7 +20,8 @@ struct Turn {
     Time captured{}, dispatched{};
     NetworkTimes network;
     double displayed=-1;
-    bool ending=false;
+    bool ending=false,replay=false;
+    double contextSeconds=0,reserve=0;
     S event;
     double eventTime=-1, advanced=0;
     double eventToFeedback() const {
@@ -55,7 +56,9 @@ public:
     Index responseVersion() const noexcept { return revision.load(std::memory_order_relaxed); }
 private:
     struct Frame { Index session, pos; Time stamp; float left,right; };
-    struct Job { Clip clip; Index session,number; Time end; MidiWindow midi; S musicalContext; };
+    struct Job { Clip clip; Index session,number; Time end; MidiWindow midi; S musicalContext; std::shared_ptr<Conversation> thread; };
+    std::shared_ptr<Conversation> conversation;
+    std::deque<std::shared_ptr<Conversation>> retired;
     // Only the producer updates position. Host suspends callbacks during prepare.
     std::vector<Frame> fifo;
     int channelCount=0;

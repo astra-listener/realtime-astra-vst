@@ -1,6 +1,11 @@
 # Listening tests and development backlog
 
-Updated 14 December 2026. Checked items have been implemented or verified as described. Live listening and performance comparisons remain separate. The [current behaviour](../README.md) and [verification report](../VERIFICATION.md) describe what has shipped in the build. Update this list with evidence and release versions as work progresses.
+Updated 15 December 2026. Checked items have been implemented or verified as described. Live listening and performance comparisons remain separate. The [current behaviour](../README.md) and [verification report](../VERIFICATION.md) describe what has shipped in the build. Update this list with evidence and release versions as work progresses.
+
+## v0.8 continuous listening
+
+- [x] Chain turns including quiet replies, buffer new playing during slow replies and bound the conversation to ten minutes.
+- [ ] Compare texture and thematic recall across a whole performance. Measure cache usage, latency and cost through a Live rebuild before recommending long takes.
 
 ## v0.7 phone and tablet display
 

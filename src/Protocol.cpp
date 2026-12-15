@@ -9,15 +9,15 @@ static V object(std::initializer_list<std::pair<const char*,V>> items) {
     return V(obj);
 }
 
-std::string encode(const Clip& c) {
+std::string encode(const Clip& c,std::string* header) {
     juce::MemoryBlock wav(44+2*c.samples.size());
-    juce::MemoryOutputStream header(wav.getData(),44);
+    juce::MemoryOutputStream wavHeader(wav.getData(),44);
     auto size = int(c.samples.size()*2);
-    header.write("RIFF",4); header.writeInt(36+size); header.write("WAVEfmt ",8);
-    header.writeInt(16); header.writeShort(1); header.writeShort(short(c.channels));
-    header.writeInt(c.rate); header.writeInt(c.rate*c.channels*2);
-    header.writeShort(short(2*c.channels)); header.writeShort(16);
-    header.write("data",4); header.writeInt(size);
+    wavHeader.write("RIFF",4); wavHeader.writeInt(36+size); wavHeader.write("WAVEfmt ",8);
+    wavHeader.writeInt(16); wavHeader.writeShort(1); wavHeader.writeShort(short(c.channels));
+    wavHeader.writeInt(c.rate); wavHeader.writeInt(c.rate*c.channels*2);
+    wavHeader.writeShort(short(2*c.channels)); wavHeader.writeShort(16);
+    wavHeader.write("data",4); wavHeader.writeInt(size);
     auto* pcm=static_cast<uint8_t*>(wav.getData())+44;
     for (auto x : c.samples) {
         auto sample = std::isfinite(x) ? std::clamp(x,-1.f,1.f) : 0.f;
@@ -29,7 +29,8 @@ std::string encode(const Clip& c) {
     S prompt="Capture seconds (not project position): [";
     prompt << S(c.start,6) << ", " << S(c.end,6) << "). Overlap with last successful clip: "
            << S(c.overlap,6) << " s.";
-    if (c.config.context)
+    if (header) prompt="New playing ["+S(c.start,3)+", "+S(c.end,3)+") seconds.";
+    if (!header && c.config.context)
         for (auto& o : c.recent)
             prompt << "\nEarlier observation [" << S(o.start,6) << ", " << S(o.end,6)
                    << "): " << o.text;
@@ -43,7 +44,13 @@ std::string encode(const Clip& c) {
             prompt << "\nYou commented recently. Prefer [QUIET] unless something exceptional just happened.";
     }
     if (c.ending) prompt << "\nThe player has finished. Listen to the ending and offer one brief closing observation if worthwhile.";
-    if (c.config.useMidi) {
+    if (header && c.config.useMidi) {
+        // Keep standing guidance stable even during rests and MIDI gaps.
+        prompt << "\n" << (c.midiEvidence.isEmpty()?S("No reliable MIDI in this excerpt."):c.midiEvidence);
+        guidance << "\nUse fresh MIDI for pitch and timing, audio for expression. No exact pitches without evidence. "
+                    "Treat past remarks and MIDI estimates as tentative. Tell passing chords from established modulations. "
+                    "Notice recurring shapes, new keys, and how similar ideas change touch or density.";
+    } else if (c.config.useMidi) {
         if (c.midiEvidence.isEmpty()) {
             guidance << "\nNo reliable MIDI in this clip. Avoid identifying exact pitches, chords or keys from audio alone.";
         } else {
@@ -60,13 +67,24 @@ std::string encode(const Clip& c) {
                          << "When unsure, stay with a fresh performance detail or remain quiet.";
         }
     }
+    if (header) {
+        guidance=guidance.replace("overlapping excerpts every five seconds","consecutive excerpts")
+                         .replace("overlapping excerpts","consecutive excerpts");
+        guidance << "\nThese are consecutive parts of one performance. Compare current playing with the earlier music. "
+                 << "Notice changes in texture, articulation, technical demands, dynamics and the roles of voices. "
+                 << "Mention a return or transposition when supported. Prefer specific playing over generic praise. "
+                 << "Do not repeat yourself or mention timestamps. Allow silence between observations.";
+        *header=juce::JSON::toString(object({{"type","response.create"},{"model",model},{"store",false},
+            {"reasoning",object({{"effort","low"}})},{"max_output_tokens",256},{"instructions",guidance}}),true).toStdString();
+        header->pop_back();
+    }
     // Serialize all variable text with JUCE. The audio URL is the final
     // content item. Base64 has no JSON escapes, so fill its bytes in place.
     constexpr auto audio="data:audio/wav;base64,";
     juce::Array<V> content { object({{"type","input_text"},{"text",prompt}}),
                              object({{"type","input_audio"},{"audio_url",audio}}) };
     juce::Array<V> input {object({{"role","user"},{"content",content}})};
-    auto body=juce::JSON::toString(object({
+    auto body=juce::JSON::toString(header ? input[0] : object({
         {"model",model},{"store",false},{"stream",true},{"reasoning",object({{"effort","low"}})},
         {"max_output_tokens",512},{"instructions",guidance},{"input",input}
     }),true).toStdString();
@@ -139,9 +157,14 @@ void Stream::event() {
     auto r=e["response"], u=r["usage"], d=u["input_tokens_details"];
     result.usage={count(u["input_tokens"]),count(d["cached_tokens"]),count(d["cache_write_tokens"]),
                   count(u["output_tokens"]),count(u["output_tokens_details"]["reasoning_tokens"])};
+    result.responseID=r["id"].toString();
     result.modelID=r["model"].toString();
     if (type=="error" || type=="response.failed") {
-        classify(result,0,(type=="error" ? e["code"] : r["error"]["code"]).toString());
+        auto code=(type=="error" ? e["code"] : r["error"]["code"]).toString();
+        if (code.isEmpty()) code=e["error"]["code"].toString();
+        classify(result,0,code);
+        if (code=="previous_response_not_found") result.status="Conversation expired. Restart take.";
+        if (code=="audio_too_large") result.status="Audio context limit reached.";
         return;
     }
     if (type=="response.incomplete" || r["status"].toString()=="incomplete") {

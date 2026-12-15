@@ -4,7 +4,7 @@ This optional launcher remembers an OpenAI API key for the current Windows user.
 
 ## Windows downloads
 
-The [Windows release](https://github.com/astra-listener/realtime-astra-vst/releases/tag/v0.7.0) includes a prebuilt launcher for the default Cubase 12 location. Setup offers it under **Start → Astra Listener** when it finds Cubase 12. For the ZIP, run `AstraLauncher.exe` from a trusted extracted folder. Run it with `--manage` to replace or forget a key. Close Cubase first. All variants use the same per-user key file.
+The [Windows release](https://github.com/astra-listener/realtime-astra-vst/releases/tag/v0.8.0) includes a prebuilt launcher for the default Cubase 12 location. Setup offers it under **Start → Astra Listener** when it finds Cubase 12. For the ZIP, run `AstraLauncher.exe` from a trusted extracted folder. Run it with `--manage` to replace or forget a key. Close Cubase first. All variants use the same per-user key file.
 
 To remove the installer version, use Windows Installed apps. For the ZIP, remove the extracted executable. Use **Forget key** first if desired. Neither method removes older shortcuts installed by the script below.
 

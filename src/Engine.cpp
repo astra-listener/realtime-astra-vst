@@ -115,6 +115,9 @@ S Engine::start(Config config) {
     if (state.rate<=0 || offlineMode) return "Waiting for real-time audio";
     if (config.interval<1 || config.interval>60 || config.window<1 || config.window>60
         || config.prompt.length()>promptLimit || config.prompt.trim().isEmpty()) return "Check interval, window and instructions";
+    if (config.live) config.continuous=true;
+    if (config.continuous && (config.budget<1 || config.budget>100))
+        return "Check the estimated session budget";
     if (config.live) {
        #if JUCE_WINDOWS
         if (juce::SystemStats::getEnvironmentVariable("OPENAI_API_KEY",{}).trim().isEmpty())
@@ -128,7 +131,11 @@ S Engine::start(Config config) {
     if (config.sessionMemory) structure.emplace();
     state.config=config;
     deadline=Index(config.window)*state.rate;
-    history.resize(deadline*state.channels);
+    if (config.continuous) {
+        conversation=std::make_shared<Conversation>();
+        if (config.live) conversation->wire=openSocket();
+        history.reserve(deadline*state.channels);
+    } else history.resize(deadline*state.channels);
     started=Clock::now();
     ++generation;
     midiSession=config.useMidi ? generation : 0;
@@ -148,6 +155,11 @@ void Engine::displayed(Index session,Index number) {
             t.displayed=seconds(t.dispatched,Clock::now());
 }
 void Engine::cancel() {
+    if (!armed && conversation) {
+        retired.push_back(std::move(conversation));
+        jobReady.notify_one();
+        history.clear();
+    }
     if (!armed && structure) {
         structure.reset();
         memory={};
@@ -179,11 +191,18 @@ View Engine::view() {
     state.inputNotes=meter>>8;
     state.lastPitch=meter ? int(meter&127) : -1;
     state.fifo=fifo.empty()?0:double(write.load()-read.load())/fifo.size();
-    state.fill=history.empty()?0:double(filled)/history.size();
+    state.fill=state.config.continuous ? std::min(1.,state.elapsed/state.config.window)
+        : history.empty()?0:double(filled)/history.size();
     return state;
 }
 
 void Engine::gap(Index next) {
+    if (state.config.continuous) {
+        state.notice="Audio gap. Restart the take.";
+        armed=0;
+        cancel();
+        return;
+    }
     midiHistory.reset();
     presence={};
     if (structure) structure.emplace();
@@ -219,12 +238,16 @@ void Engine::drain() {
         state.elapsed=double(end)/state.rate;
         state.dropped=dropped;
         const auto stride=Index(state.config.interval)*state.rate;
+        const bool continuous=state.config.continuous;
         const bool adaptive=state.config.schedule==Schedule::presence;
         const auto advanceLimit=std::min(stride/2,Index(state.rate)*3);
         while (cursor<limit && armed) {
             const auto& f=fifo[cursor++%fifo.size()];
             if (f.session!=generation) continue;
-            if (f.pos!=expected) gap(f.pos);
+            if (f.pos!=expected) {
+                gap(f.pos);
+                if (!armed) break;
+            }
             while (mc<ml) {
                 const auto& packet=midiFifo[mc%midiFifo.size()];
                 if (packet.session!=generation) { ++mc; continue; }
@@ -241,10 +264,20 @@ void Engine::drain() {
                     if (adaptive && !state.midiOverflow) presence.attack(e.value);
                 }
             }
-            history[head++]=f.left;
-            if (state.channels==2) history[head++]=f.right;
-            if (head==history.size()) head=0;
-            filled=std::min(history.size(),filled+state.channels);
+            if (continuous) {
+                if (expected-lastSubmitted>=Index(state.rate)*120) {
+                    state.notice="Audio backlog exceeded two minutes. Take stopped.";
+                    armed=0; cancel(); break;
+                }
+                history.push_back(f.left);
+                if (state.channels==2) history.push_back(f.right);
+                filled=history.size();
+            } else {
+                history[head++]=f.left;
+                if (state.channels==2) history[head++]=f.right;
+                if (head==history.size()) head=0;
+                filled=std::min(history.size(),filled+state.channels);
+            }
             expected=f.pos+1;
             lastFrame=f.stamp;
             if (state.config.schedule==Schedule::phrase && std::max(std::abs(f.left),std::abs(f.right))>0.003f)
@@ -257,7 +290,7 @@ void Engine::drain() {
                 auto cue=presence.current(expected,state.rate);
                 if (cue.kind!=Moment::none && expected<deadline && deadline-expected<=advanceLimit
                     && expected>=cue.frame+Index(state.rate)/2 && expected-cue.frame<=window
-                    && filled==history.size() && !state.finishing && busy<2 && f.stamp>=cooldown
+                    && (continuous ? expected>=window : filled==history.size()) && !state.finishing && busy<(continuous?1:2) && f.stamp>=cooldown
                     && horizon<deadline) {
                     auto grid=deadline;
                     deadline=expected;
@@ -271,13 +304,13 @@ void Engine::drain() {
             }
         }
         if (armed && expected<end) gap(end);
-        if (state.config.useMidi && expected>=window) midiHistory.trim(expected-window);
+        if (state.config.useMidi && expected>=window) midiHistory.trim(continuous?lastSubmitted:expected-window);
         if (armed && state.finishing) closeCapture();
-        else if (armed && filled==history.size() && !busy && Clock::now()>=cooldown) {
+        else if (armed && (continuous ? expected>=window : filled==history.size()) && !busy && Clock::now()>=cooldown) {
             // Re-anchor to the latest available audio, never replay a missed clip.
             bool pause=state.config.schedule==Schedule::phrase && lastSound>lastSubmitted
                 && expected-lastSound>=Index(state.rate)/2 && expected-lastSubmitted>=stride*2/3;
-            if ((deferred || pause) && expected>lastSubmitted && lastFrame>=available) {
+            if ((deferred || pause) && expected>lastSubmitted && (continuous || lastFrame>=available)) {
                 deadline=expected;
                 schedule(lastFrame);
                 deadline+=stride;
@@ -313,25 +346,33 @@ void Engine::schedule(Time stamp,bool ending,Index advance) {
     t.session=generation; t.number=++turns;
     t.captured=stamp;
     t.ending=ending;
-    auto first=ending ? deadline-filled/state.channels : deadline-Index(state.config.window)*state.rate;
+    bool continuous=state.config.continuous;
+    auto first=continuous ? lastSubmitted : ending ? deadline-filled/state.channels : deadline-Index(state.config.window)*state.rate;
     t.end=double(deadline)/state.rate; t.start=double(first)/state.rate;
     bool adaptive=state.config.schedule==Schedule::presence;
-    bool parallel=state.config.schedule==Schedule::parallel || adaptive;
+    bool parallel=!continuous && (state.config.schedule==Schedule::parallel || adaptive);
     deferred=false;
     auto& status=t.result.status;
     if (stamp==Time{}) status="skipped_gap";
-    else if (!ending && (busy>=(parallel?2u:1u) || (!parallel && stamp<available))) {
+    else if (!ending && (busy>=(parallel?2u:1u) || (!parallel && !continuous && stamp<available))) {
         status="skipped_busy"; ++state.busy;
-        deferred=state.config.schedule==Schedule::fresh || state.config.schedule==Schedule::phrase;
+        deferred=(continuous && adaptive) || state.config.schedule==Schedule::fresh || state.config.schedule==Schedule::phrase;
     }
     else if (!ending && stamp<cooldown) status="skipped_cooldown";
     else if (deadline+Index(state.config.interval)*state.rate<=horizon) status="skipped_late";
     else {
         Clip clip{state.config,state.rate,state.channels,t.start,t.end,std::max(0.,lastEnd-t.start),recent,{}};
         clip.ending=ending;
-        clip.samples.reserve(filled);
-        if (filled==history.size()) clip.samples.insert(clip.samples.end(),history.begin()+head,history.end());
-        clip.samples.insert(clip.samples.end(),history.begin(),history.begin()+head);
+        if (continuous) {
+            // Hand off every frame exactly once. The worker encodes it while
+            // the consumer starts gathering the following turn.
+            clip.samples.swap(history);
+            filled=0;
+        } else {
+            clip.samples.reserve(filled);
+            if (filled==history.size()) clip.samples.insert(clip.samples.end(),history.begin()+head,history.end());
+            clip.samples.insert(clip.samples.end(),history.begin(),history.begin()+head);
+        }
         MidiWindow midi;
         if (state.config.useMidi) {
             midiHistory.trim(first);
@@ -355,7 +396,7 @@ void Engine::schedule(Time stamp,bool ending,Index advance) {
             context=memory.describe(deadline,state.rate,state.config.sessionMemory);
         if (!midi.incomplete && structure)
             context << structure->describe(first,deadline,state.rate,adaptive?2.5:10.0);
-        jobs.push_back({std::move(clip),generation,t.number,stamp,std::move(midi),std::move(context)});
+        jobs.push_back({std::move(clip),generation,t.number,stamp,std::move(midi),std::move(context),conversation});
         lastSubmitted=deadline;
         ++busy; ++pending;
         state.pending=true;
@@ -374,15 +415,23 @@ Turn* Engine::find(const Job& j) {
 void Engine::requests() {
     while (!quitting) {
         std::unique_lock lock(mutex);
-        jobReady.wait(lock,[this]{ return quitting || !jobs.empty(); });
+        jobReady.wait(lock,[this]{ return quitting || !jobs.empty() || !retired.empty(); });
         if (quitting) return;
+        if (!retired.empty()) {
+            auto idle=std::move(retired.front()); retired.pop_front();
+            lock.unlock();
+            continue;
+        }
         auto work=std::move(jobs.front());
         jobs.pop_front();
         lock.unlock();
         try { run(work); }
         catch (...) {
             std::lock_guard guard(mutex);
-            if (auto* t=find(work)) { t->result.status="worker error"; state.partial=true; }
+            if (auto* t=find(work)) {
+                t->result.status="worker error"; state.partial=true;
+                if (work.thread) { armed=0; cancel(); }
+            }
         }
         lock.lock();
         --busy;
@@ -391,6 +440,7 @@ void Engine::requests() {
             state.pending=pending!=0;
             available=Clock::now();
         }
+        lock.unlock();
     }
 }
 void Engine::run(Job& j) {
@@ -413,12 +463,24 @@ void Engine::run(Job& j) {
         for (auto it=state.rows.rbegin();it!=state.rows.rend();++it)
             if (it->midiSummary.isNotEmpty()) { state.lastMidiEvidence=it->evidence; break; }
     }
-    auto body=encode(j.clip);
+    Conversation::Request frame;
+    if (j.thread) frame=j.thread->prepare(j.clip);
+    auto body=j.thread ? std::move(frame.body) : encode(j.clip);
     Time dispatch;
     {
         std::lock_guard lock(mutex);
         auto* t=find(j);
         if (!t) return;
+        if (j.thread) {
+            t->contextSeconds=j.clip.end-frame.origin;
+            t->replay=frame.replay;
+            t->reserve=frame.reserve;
+            if (j.clip.config.live && !frame.fits(state.usd,j.clip.config.budget)) {
+                t->result.status="Next turn may exceed budget. Take stopped.";
+                t->result.fatal=true;
+                armed=0; cancel(); return;
+            }
+        }
         dispatch=Clock::now();
         t->encoding=seconds(begin,dispatch);
         t->bytes=body.size();
@@ -436,9 +498,23 @@ void Engine::run(Job& j) {
             ++revision;
         }
     });
-    auto h=transport(j.clip.config,body,cancelled,[&](auto chunk){ return !cancelled() && stream.feed(chunk); });
+    // A replay starts a new lineage. Renew the socket too, keeping each
+    // connection comfortably inside the provider's lifetime limit.
+    if (j.thread && frame.replay && j.clip.config.live) j.thread->wire=openSocket();
+    auto& wire=j.thread && j.thread->wire ? j.thread->wire : transport;
+    auto h=wire(j.clip.config,body,cancelled,[&](auto chunk){ return !cancelled() && stream.feed(chunk); });
     auto end=Clock::now();
     auto result=stream.finish(h);
+    if (j.thread && !cancelled()) {
+        if (!j.clip.config.live && result.responseID.isEmpty()) result.responseID="mock-"+S(j.number);
+        if (result.success() && result.responseID.isNotEmpty()) j.thread->commit(std::move(frame),result);
+        else if (result.success()) result.status="Missing conversation ID";
+        if (!result.success() || (j.clip.config.live && result.usage.estimate()<0)) {
+            result.fatal=true;
+            if (result.success()) result.status="Unknown cost. Take stopped.";
+        }
+        result.responseID.clear();
+    }
     std::lock_guard lock(mutex);
     auto* t=find(j);
     if (!t) return;

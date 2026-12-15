@@ -1,5 +1,9 @@
-Astra Listener 0.7.0 for Windows x64
+Astra Listener 0.8.0 for Windows x64
 https://github.com/astra-listener/realtime-astra-vst
+
+Experimental prerelease. Cubase listening tests are still pending.
+Back up your project before upgrading. Version 0.8 saves new settings
+that earlier versions may not read.
 
 If you ran Setup, skip to First session.
 
@@ -16,6 +20,10 @@ Keep the editor open. The local display connection uses unencrypted HTTP.
 
 Optional Live mode
 Live sends audio and optional MIDI information to OpenAI and costs money.
+Each take keeps one conversation. Up to ten minutes of previous audio,
+MIDI evidence and replies may be resent when history is rebuilt. Quiet
+turns can also incur charges. Limit ($) defaults to US$3 per take and
+uses estimates. Actual charges may exceed it. Check usage frequently.
 Close Cubase before using Cubase 12 with Astra from the Start menu (or
 AstraLauncher.exe from the ZIP). Requires the standard Cubase 12 location.
 Cubase itself is not included. Only run trusted software and plug-ins.
@@ -30,4 +38,4 @@ The installer leaves saved keys, projects and old manual shortcuts alone.
 
 Free software under GNU AGPL version 3, without warranty. See LICENSE.txt
 and Notices.txt. Source and build instructions for this release are at
-https://github.com/astra-listener/realtime-astra-vst/releases/tag/v0.7.0
+https://github.com/astra-listener/realtime-astra-vst/releases/tag/v0.8.0

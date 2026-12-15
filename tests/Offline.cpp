@@ -294,11 +294,11 @@ static void editorViews() {
         tips->hideTip();
     };
     checkTip("midi","routed MIDI track");
-    checkTip("context","three recent comments");
+    CHECK(dynamic_cast<juce::ToggleButton*>(editor->findChildWithID("analysis"))->getToggleState());
     checkTip("analysis","Requires Use MIDI");
     checkTip("memory","Requires Use MIDI");
     auto* memory=dynamic_cast<juce::ToggleButton*>(editor->findChildWithID("memory"));
-    CHECK(!memory->getToggleState() && memory->isEnabled());
+    CHECK(memory->getToggleState() && memory->isEnabled());
     midi->setToggleState(false,juce::sendNotificationSync);
     CHECK(!memory->isEnabled());
     auto* preset=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("preset"));
@@ -318,11 +318,11 @@ static void editorViews() {
     CHECK(prefs.preset==5 && prefs.config.schedule==Schedule::presence && prefs.config.sessionMemory);
     CHECK(prefs.config.interval==5 && prefs.config.window==10 && prefs.config.prompt==musicalPresence);
     preset->setSelectedId(1,juce::sendNotificationSync);
-    CHECK(!memory->getToggleState() && field("prompt")->getText()==attentive);
+    CHECK(memory->getToggleState() && field("prompt")->getText()==attentive);
     memory->setToggleState(true,juce::sendNotificationSync);
     click("start");
     CHECK(field("latest")->isVisible());
-    CHECK(r.e.view().config.useMidi && !midi->isEnabled());
+    CHECK(r.e.view().config.useMidi && r.e.view().config.continuous && !midi->isEnabled());
     CHECK(r.e.view().config.sessionMemory && !memory->isEnabled());
     for (int i=1;i<=4;++i) {
         for (int pitch : {62,66,69}) r.midi.addEvent(juce::MidiMessage::noteOn(1,pitch,juce::uint8(90)),0);
@@ -357,7 +357,7 @@ static void editorViews() {
     click("settings");
     slider("interval")->setValue(9,juce::sendNotificationSync);
     slider("window")->setValue(24,juce::sendNotificationSync);
-    toggle("context")->setToggleState(false,juce::sendNotificationSync);
+    slider("budget")->setValue(7,juce::sendNotificationSync);
     toggle("analysis")->setToggleState(true,juce::sendNotificationSync);
     combo("scenario")->setSelectedId(3,juce::sendNotificationSync);
     combo("scheduling")->setSelectedId(2,juce::sendNotificationSync);
@@ -378,14 +378,14 @@ static void editorViews() {
     CHECK(field("prompt")->getText()==edited && combo("preset")->getSelectedId()==0);
     CHECK(slider("interval")->getValue()==9 && slider("window")->getValue()==24);
     CHECK(combo("mode")->getSelectedId()==2 && combo("scenario")->getSelectedId()==3);
-    CHECK(combo("scheduling")->getSelectedId()==2 && !toggle("context")->getToggleState());
+    CHECK(combo("scheduling")->getSelectedId()==2 && slider("budget")->getValue()==7);
     CHECK(toggle("midi")->getToggleState() && toggle("memory")->getToggleState()
           && toggle("analysis")->getToggleState() && !restored.engine.view().running);
     char legacy=1;
     restored.setStateInformation(&legacy,1);
     click("settings");
     CHECK(combo("mode")->getSelectedId()==1 && combo("preset")->getSelectedId()==1);
-    CHECK(field("prompt")->getText()==attentive && !toggle("memory")->getToggleState());
+    CHECK(field("prompt")->getText()==attentive && toggle("memory")->getToggleState());
     restored.setStateInformation(saved.getData(),int(saved.getSize()));
     click("settings");
     CHECK(field("prompt")->getText()==edited && !restored.engine.view().running);
@@ -403,7 +403,8 @@ static void projectState() {
     c.interval=60;
     c.window=1;
     c.live=true;
-    c.schedule=Schedule::parallel;
+    c.schedule=Schedule::presence;
+    c.budget=7;
     c.mock=Mock::broken;
     c.context=false;
     c.useMidi=false;
@@ -412,7 +413,7 @@ static void projectState() {
     p.editSettings(custom,revision);
     juce::MemoryBlock bytes;
     p.getStateInformation(bytes);
-    CHECK(bytes.getSize()==14+c.prompt.getNumBytesAsUTF8());
+    CHECK(bytes.getSize()==15+c.prompt.getNumBytesAsUTF8());
     CHECK(other.readSettings(revision)==defaults);
     const auto stale=revision;
     auto restore=[&](const juce::MemoryBlock& data) {
@@ -421,8 +422,15 @@ static void projectState() {
         return other.readSettings(revision);
     };
     CHECK(restore(bytes)==custom);
+    auto legacy=bytes;
+    auto* raw=static_cast<unsigned char*>(legacy.getData());
+    raw[3]=1; raw[8]=unsigned(Schedule::parallel);
+    legacy.removeSection(10,1);
+    auto migrated=restore(legacy);
+    CHECK(migrated.config.budget==3 && migrated.config.continuous && migrated.config.prompt==c.prompt
+          && migrated.config.schedule==Schedule::fixed);
     auto invalidText=bytes;
-    static_cast<char*>(invalidText.getData())[14]=char(0xff);
+    static_cast<char*>(invalidText.getData())[15]=char(0xff);
     CHECK(restore(invalidText)==defaults);
     CHECK(restore(bytes)==custom);
     other.editSettings(defaults,stale);
@@ -444,7 +452,7 @@ static void projectState() {
     p.readSettings(revision);
     p.editSettings(custom,revision);
     p.getStateInformation(bytes);
-    CHECK(bytes.getSize()==14 && restore(bytes)==custom);
+    CHECK(bytes.getSize()==15 && restore(bytes)==custom);
 }
 
 static void lifecycle() {
@@ -1175,11 +1183,139 @@ static void companionFixture() {
     }
 }
 
+static void continuousChecks() {
+    // A slow first turn must not cause a fork, duplicate audio or lose MIDI.
+    std::atomic<bool> hold=true;
+    std::vector<S> parents, bodies;
+    std::vector<int> lengths;
+    Rig r(48000,2,[&](auto&,const std::string& body,const Cancel& cancelled,const Sink& sink) {
+        auto v=juce::JSON::parse(S(body));
+        CHECK(v["type"].toString()=="response.create" && v["stream"].isVoid() && !bool(v["store"]));
+        CHECK(v["input"].size()==1);
+        auto content=v["input"][0]["content"];
+        auto url=content[1]["audio_url"].toString();
+        juce::MemoryOutputStream wav;
+        CHECK(juce::Base64::convertFromBase64(wav,url.substring(22)));
+        juce::MemoryInputStream in(wav.getData(),wav.getDataSize(),false);
+        CHECK(in.setPosition(22) && in.readShort()==1 && in.readInt()==44100);
+        CHECK(in.setPosition(34) && in.readShort()==16);
+        lengths.push_back(int(wav.getDataSize()-44)/2);
+        bodies.push_back(content[0]["text"].toString());
+        parents.push_back(v["previous_response_id"].toString());
+        while(hold && !cancelled()) std::this_thread::sleep_for(1ms);
+        std::string id="resp_"+std::to_string(lengths.size());
+        sink("data: {\"type\":\"response.completed\",\"response\":{\"id\":\""+id+"\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"[QUIET]\"}]}]}}\n\n");
+        return Http{101};
+    });
+    Config c{1,2};
+    c.continuous=c.analysis=true;
+    c.schedule=Schedule::fresh;
+    auto invalid=c;
+    invalid.budget=0;
+    CHECK(r.e.start(invalid).isNotEmpty());
+    CHECK(r.e.start(c).isEmpty());
+    r.feed(2*r.rate);
+    CHECK(r.e.view().pending);
+    r.midi.addEvent(juce::MidiMessage::noteOn(1,62,juce::uint8(85)),0);
+    r.feed(r.rate+r.rate/2);
+    CHECK(r.e.view().busy==1);
+    hold=false;
+    auto v=r.done(3);
+    CHECK(v.rows.back().result.status=="quiet" && v.rows.back().start==2 && v.rows.back().end==3.5);
+    CHECK(bodies[1].contains("D4") && bodies[1].contains("First half"));
+    r.feed(r.rate/2); r.e.finish();
+    waitFor([&]{return !r.e.view().running;});
+    CHECK(r.done(4).rows.back().ending);
+    CHECK(r.e.start(c).isEmpty());
+    r.feed(2*r.rate); r.done(1); r.e.stop();
+    CHECK(lengths==std::vector<int>({88200,66150,22050,88200}));
+    CHECK(parents==std::vector<S>({"","resp_1","resp_2",""}));
+    CHECK(!bodies.back().contains("D4"));
+
+    // Rebuild an actual ten-minute history with bounded memory and real WAVs.
+    Conversation chat;
+    for(int i=0;i<121;i++) {
+        Clip clip{c,44100,1,5.*i,5.*(i+1),0,{},std::vector<float>(5*44100,.25f)};
+        clip.midiEvidence="evidence-"+S(i)+"!";
+        auto f=chat.prepare(clip);
+        CHECK(f.start==5*i && f.replay==(i==120));
+        CHECK(!f.fits(.999,1) && f.fits(0,3));
+        if(i==120) {
+            CHECK(f.origin==60 && f.end-f.origin==545);
+            CHECK(f.body.find("previous_response_id")==std::string::npos);
+            CHECK(f.body.find("evidence-11!")==std::string::npos);
+            CHECK(f.body.find("evidence-12!")<f.body.find("evidence-120!"));
+            CHECK(f.body.find("quiet marker")!=std::string::npos);
+            size_t count=0;
+            for(size_t pos=0;(pos=f.body.find("data:audio/wav;",pos))!=std::string::npos;pos++) ++count;
+            CHECK(count==109);
+        }
+        Result reply;
+        reply.text=i==12?"quiet marker":"[QUIET]";
+        reply.responseID="resp_"+S(i);
+        reply.usage={1000,100,200,50,0};
+        chat.commit(std::move(f),reply);
+    }
+    // Near anti-phase stereo falls back to a single channel.
+    Conversation anti;
+    Clip clip{c,44100,2,0,1./44100,0,{}, {.8f,-.8f}};
+    anti.prepare(clip);
+    CHECK(clip.samples.size()==1 && clip.samples[0]>.7f);
+    Rig failed(44100,1);
+    c.mock=Mock::timeout;
+    CHECK(failed.e.start(c).isEmpty());
+    failed.feed(2*failed.rate);
+    auto f=failed.done(1);
+    CHECK(!f.running && f.rows.front().result.fatal && f.partial);
+}
+
+static void liveChain() {
+    // Explicit CLI only. No host input, microphone, files or user performance.
+    Processor p;
+    constexpr int rate=44100;
+    p.prepareToPlay(rate,512);
+    Config c{3,3,true,true,"Listen to these synthetic clips. For the first two clips reply exactly [QUIET]. On the third describe only whether the opening rose or fell. Under ten words."};
+    c.continuous=true; c.useMidi=false;
+    CHECK(p.engine.start(c).isEmpty());
+    for (int i=0;i<3;++i) {
+        for (int offset=0;offset<3*rate;) {
+            int n=std::min(512,3*rate-offset);
+            juce::AudioBuffer<float> b(2,n);
+            for(int k=0;k<n;k++) {
+                auto t=(offset+k)/double(rate);
+                double hz=i==0 ? 220*(1+int(t)) : 220;
+                float sample=float(.2*std::sin(6.283185307179586*hz*t));
+                b.setSample(0,k,sample); b.setSample(1,k,sample);
+            }
+            juce::MidiBuffer empty;
+            p.processBlock(b,empty);
+            offset+=n;
+            if (p.engine.view().fifo>.5) waitFor([&]{return p.engine.view().fifo==0;});
+        }
+        auto until=Clock::now()+100s;
+        View v;
+        do {
+            std::this_thread::sleep_for(20ms);
+            v=p.engine.view();
+        } while(v.running && (v.rows.size()<=size_t(i) || v.pending) && Clock::now()<until);
+        CHECK(v.rows.size()==size_t(i+1));
+        auto& t=v.rows.back();
+        std::cout<<"Synthetic "<<i+1<<" code "<<t.http<<" status "<<t.result.status<<" first "<<t.first
+                 <<" input "<<t.result.usage.input<<" cached "<<t.result.usage.cached<<" total USD "<<v.usd
+                 <<" "<<t.result.text.substring(0,100)<<std::endl;
+        CHECK(t.result.success() && !v.partial && v.usd<.06);
+        CHECK(i==2 || t.result.status=="quiet");
+    }
+    p.engine.stop();
+}
+
 int main(int argc,char** argv) {
     try {
         if (argc==2 && S(argv[1])=="--benchmark") { benchmark(); return 0; }
         juce::ScopedJuceInitialiser_GUI init;
         if (argc==2 && S(argv[1])=="--companion") { companionFixture(); return 0; }
+        if (argc==2 && S(argv[1])=="--live-synthetic") { liveChain(); return 0; }
+        continuousChecks(); std::cout<<"Continuous pass"<<std::endl;
         companionChecks();
        #if JUCE_WINDOWS
         editorViews();

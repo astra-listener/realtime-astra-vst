@@ -11,7 +11,12 @@ public:
           engine(std::move(transport)) {}
     Engine engine;
     struct Settings {
-        Config config;
+        Config config=[] {
+            Config c;
+            c.continuous=c.analysis=c.sessionMemory=true;
+            c.schedule=Schedule::presence;
+            return c;
+        }();
         int preset=1;
         bool operator==(const Settings&) const = default;
     };

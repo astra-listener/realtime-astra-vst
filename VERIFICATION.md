@@ -1,3 +1,21 @@
+# v0.8.0 Windows prerelease checks · 15 December 2026
+
+The x64 Release bundle reports version 0.8.0 and retains effect ID `ABCDEF019182FAEB506E4C6241734C31`. DLL SHA-256 is `08bec2124c927da7d67c7ca992573cfa53835deff0021659b33e2260f7f48cf5`. The release binary includes the updated companion source link.
+
+- Offline and VST3Bus passed five consecutive Windows runs each. Coverage includes project migration, 48 kHz stereo conversion, phase cancellation, delayed replies, quiet turns, Stop, Finish, fresh starts, transport errors and the spending estimate.
+- In the simulated 121-turn run, the request ending at 605 seconds rebuilt the conversation with 545 seconds of audio. The test checked earlier MIDI evidence and replies. This exercises local request construction without paying for a long Live take.
+- A separate opt-in check through the integrated C++ transport used three synthetic three-second audio segments without MIDI. The first two replies were deliberately quiet. When asked about the opening in turn three, Astra replied “The opening rose in pitch.” First text took 1.962, 0.861 and 0.947 seconds from dispatch. Estimated total US$0.007976, with no reported cached reads. This establishes short-term recall under direct questioning. It does not measure spontaneous musical insight or predict long-session cost.
+
+- The launcher self-test passed. The isolated installer passed install, reinstall, shortcut, VST3, launcher and uninstall checks and preserved an unrelated file. All six application files extracted from the production installer matched the ZIP byte for byte.
+
+## Remaining manual checks for v0.8
+
+1. Close Cubase, replace the whole bundle, rescan and open a copy of an older project. Verify prompt, MIDI options, schedule, first clip and spending limit. Change settings on two inserts, save and reopen. Neither should start capture.
+2. In Mock, try a slow reply, Finish, Stop and a new take. Check uninterrupted monitoring at 44.1 and 48 kHz and confirm the paired phone follows the new take.
+3. For a paid test, check the limit first. Try a delicate opening followed by repeated minor triads, a transposed return and a dense climax. Check for accurate comparisons with the opening without coaching. Verify that Stop and a new Start clear earlier context.
+4. Only with a suitable budget, measure cost, cache reads, memory and latency across a Live rebuild after ten minutes. Test a network interruption and confirm no automatic retry. Short synthetic tests do not verify either behaviour in Cubase.
+5. Test the unsigned production installer on clean Windows, including elevation, Cubase discovery, upgrading v0.7 and uninstall.
+
 # Windows release v0.7.0 · 14 December 2026
 
 The downloadable release adds a source link in the companion and links the MSVC runtime statically. The packaged VST3 DLL SHA-256 is `3af9d899b2e0517aaaebb00acbf5ddd13686e1b906bde2f13aed1abe0716b472`. Use the release checksums for Setup and the ZIP. Earlier hashes below refer to development builds.

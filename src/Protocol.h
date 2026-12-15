@@ -67,6 +67,8 @@ struct Config {
     bool useMidi=true;
     Schedule schedule=Schedule::fixed;
     bool analysis=false, sessionMemory=false;
+    bool continuous=false; // Legacy independent clips remain for regression tests.
+    int budget=3;
     bool operator==(const Config&) const = default;
 };
 struct Observation { double start, end; S text; };
@@ -81,7 +83,7 @@ struct Clip {
     S focus;
     double freshSeconds=0;
 };
-std::string encode(const Clip&);
+std::string encode(const Clip&,std::string* header=nullptr);
 struct Usage {
     int input=-1, cached=-1, written=-1, output=-1, reasoning=-1;
     double estimate() const;
@@ -91,6 +93,7 @@ struct Result {
     Usage usage;
     bool fatal=false;
     double cooldown=0;
+    S responseID;
     bool success() const { return status=="complete" || status=="quiet"; }
 };
 using Cancel = std::function<bool()>;
